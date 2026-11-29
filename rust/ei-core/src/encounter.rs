@@ -1757,8 +1757,47 @@ pub fn challenge_mode(kept: &Kept, table: AgentTable<'_>) -> bool {
             });
             !removed || timer
         }
+        43_488 => harvest_temple_cm(&c),
         _ => false,
     }
+}
+
+/// `HarvestTemple.GetLogMode`: challenge mode when more than five void melters appear at once, or,
+/// as the fallback for late logs, when the green success effect, a void goliath or the buff Void
+/// Empowerment exist. The check on the health of the void dragons is not ported (they are made
+/// up from a gadget).
+fn harvest_temple_cm(c: &Ctx<'_>) -> bool {
+    const VOID_MELTER: u32 = 24_223;
+    const VOID_GOLIATH: u32 = 24_761;
+    const VOID_EMPOWERMENT: u32 = 68_083;
+    // `EffectGUIDs.HarvestTempleSuccessGreen`
+    const SUCCESS_GREEN: [u8; 16] = [
+        0x72, 0xEE, 0x47, 0xDE, 0x4F, 0x63, 0xD3, 0x43, 0x8E, 0x19, 0x35, 0x78, 0x01, 0x1F, 0xBC,
+        0xBF,
+    ];
+    let melters = species_agents(c.table, c.spans, VOID_MELTER);
+    if let Some(first) = melters.first().map(|m| m.first)
+        && melters.len() > 5
+        && melters
+            .iter()
+            .filter(|m| (m.first - first).abs() < SERVER_DELAY)
+            .count()
+            > 5
+    {
+        return true;
+    }
+    !species_agents(c.table, c.spans, VOID_GOLIATH).is_empty()
+        || c.kept.events.iter().any(|e| {
+            (e.state_change == sc::ID_TO_GUID && record_guid(e) == SUCCESS_GREEN)
+                || (e.skill_id == VOID_EMPOWERMENT
+                    && matches!(
+                        e.state_change,
+                        sc::BUFF_APPLY
+                            | sc::BUFF_INITIAL
+                            | sc::BUFF_REMOVE_ALL
+                            | sc::BUFF_REMOVE_SINGLE
+                    ))
+        })
 }
 
 /// The positions of the recording player (`RegroupSameAgentsAndDetermineTeams`): when they are
@@ -1902,15 +1941,24 @@ fn ignored_agent(kept: &Kept, address: u64, species: i32) -> bool {
 /// `Qadim.FindPyres`: a pyre guardian at one of the known positions gets its own species, so it
 /// is no longer one of the plain pyre guardians.
 fn qadim_pyre_is_known(kept: &Kept, address: u64) -> bool {
-    const POSITIONS: [(f32, f32); 8] = [
-        (-8947.0, 14728.0),
-        (-10834.0, 12477.0),
-        (-4356.0, 12076.0),
-        (-5889.0, 14723.0),
-        (-7851.0, 13550.0),
-        (-8951.0, 9429.0),
-        (-5716.0, 9325.0),
-        (-7846.0, 10612.0),
+    qadim_pyre_species(kept, address).is_some()
+}
+
+/// The species `Qadim.FindPyres` gives a pyre guardian by its first position: protect (-4),
+/// stability (-5), and retaliation (-6, before the May 2021 balance) or resolution (-13).
+#[must_use]
+pub(crate) fn qadim_pyre_species(kept: &Kept, address: u64) -> Option<i32> {
+    /// `GW2Builds.May2021Balance`.
+    const MAY_2021_BALANCE: u64 = 115_190;
+    const POSITIONS: [(f32, f32, i32); 8] = [
+        (-8947.0, 14728.0, -4),
+        (-10834.0, 12477.0, -4),
+        (-4356.0, 12076.0, -5),
+        (-5889.0, 14723.0, -5),
+        (-7851.0, 13550.0, -5),
+        (-8951.0, 9429.0, 0),
+        (-5716.0, 9325.0, 0),
+        (-7846.0, 10612.0, 0),
     ];
     /// `ParserHelper.InchDistanceThresholdSquared`.
     const THRESHOLD_SQUARED: f32 = std::f32::consts::SQRT_2 * std::f32::consts::SQRT_2;
@@ -1925,12 +1973,17 @@ fn qadim_pyre_is_known(kept: &Kept, address: u64) -> bool {
                     .unwrap_or(&e.src_agent)
                     == address
         })
-        .is_some_and(|e| {
+        .and_then(|e| {
             let x = f32::from_bits((e.dst_agent & 0xFFFF_FFFF) as u32);
             let y = f32::from_bits((e.dst_agent >> 32) as u32);
             POSITIONS
                 .iter()
-                .any(|&(px, py)| (px - x).powi(2) + (py - y).powi(2) < THRESHOLD_SQUARED)
+                .find(|&&(px, py, _)| (px - x).powi(2) + (py - y).powi(2) < THRESHOLD_SQUARED)
+                .map(|&(_, _, species)| match species {
+                    0 if kept.gw2_build >= MAY_2021_BALANCE => -13,
+                    0 => -6,
+                    s => s,
+                })
         })
 }
 

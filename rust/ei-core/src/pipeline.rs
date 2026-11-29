@@ -298,6 +298,10 @@ fn player_graphs(
         targets: target_graphs,
     })
 }
+/// The times each agent has each buff (agent address, then buff id), simulated once per agent.
+type BuffTimesByAgent =
+    std::collections::HashMap<u64, std::collections::HashMap<i64, Vec<(i64, i64)>>>;
+
 /// Computes the damage of all squad players of a log.
 ///
 /// # Errors
@@ -319,10 +323,22 @@ pub fn analyze_damage(
     )?;
     crate::encounter::resolve_orphans(&mut kept);
     let players = find_players(evtc.agents(), &kept, &api.specs, false);
-    crate::special::process(
-        &mut kept,
-        &players.iter().map(|p| p.address).collect::<Vec<_>>(),
-    );
+    let player_addresses: Vec<u64> = players.iter().map(|p| p.address).collect();
+    crate::special::process(&mut kept, &player_addresses, evtc.agents());
+    // the insect swarms of the bandit trio and of Matthias
+    let swarms: Vec<u64> = if matches!(header.trigger_id(), 16_088 | 16_115) {
+        evtc.agents()
+            .iter()
+            .filter(|a| {
+                crate::players::agent_kind(*a) == crate::players::AgentKind::Npc
+                    && a.profession() == 16_120
+            })
+            .map(|a| a.address())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    crate::special::find_minions(&mut kept, &player_addresses, &swarms);
     let timing = timing.unwrap_or_else(|| core_timing(&kept, &evtc, &players));
     let ctx = crate::buff_events::LogContext {
         kept: &kept,
@@ -339,8 +355,8 @@ pub fn analyze_damage(
         .map(|a| a.address())
         .collect();
     let targets = crate::encounter::log_targets(&kept, evtc.agents(), timing.offset);
-    let player_addresses: Vec<u64> = players.iter().map(|p| p.address).collect();
     let all_events: Vec<&evtc_ingest::CombatRecord> = kept.events.iter().collect();
+    let simulated: std::cell::RefCell<BuffTimesByAgent> = std::cell::RefCell::default();
     let mut mechanics =
         crate::mechanics::base_mechanics(&kept, &players, timing.offset, timing.duration);
     mechanics.extend(crate::mechanics::encounter_mechanics(
@@ -361,19 +377,31 @@ pub fn analyze_damage(
             challenge: crate::encounter::challenge_mode(&kept, evtc.agents()),
         },
         &|address, buff| {
-            let kind = players.iter().find(|p| p.address == address).map_or(
-                crate::buff_events::ElementalistKind::None,
-                elementalist_kind,
-            );
-            crate::buff_events::simulate_agent(&ctx, address, kind)
-                .map(|all| {
-                    all.iter()
-                        .filter(|b| b.buff.id == buff)
-                        .flat_map(|b| b.items.iter())
-                        .filter(|i| i.active_stacks > 0)
-                        .map(|i| (i.start, i.end))
-                        .collect()
+            // the simulation of an agent runs once for all of its buffs
+            simulated
+                .borrow_mut()
+                .entry(address)
+                .or_insert_with(|| {
+                    let kind = players.iter().find(|p| p.address == address).map_or(
+                        crate::buff_events::ElementalistKind::None,
+                        elementalist_kind,
+                    );
+                    let mut times: std::collections::HashMap<i64, Vec<(i64, i64)>> =
+                        std::collections::HashMap::new();
+                    for b in
+                        crate::buff_events::simulate_agent(&ctx, address, kind).unwrap_or_default()
+                    {
+                        times.entry(b.buff.id).or_default().extend(
+                            b.items
+                                .iter()
+                                .filter(|i| i.active_stacks > 0)
+                                .map(|i| (i.start, i.end)),
+                        );
+                    }
+                    times
                 })
+                .get(&buff)
+                .cloned()
                 .unwrap_or_default()
         },
     ));

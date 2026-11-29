@@ -17,14 +17,21 @@ $kinds = @{
     'PlayerDstBuffApplyMechanic' = 'PlayerDstBuffApply'
     'PlayerDstHealthDamageMechanic' = 'PlayerDstDamage'
     'EnemyCastStartMechanic' = 'EnemyCastStart'
+    'EnemySrcMissileMechanic' = 'EnemySrcMissile'
+    'EnemySrcHealthDamageMechanic' = 'EnemySrcDamage'
+    'EnemySrcHealthDamageHitMechanic' = 'EnemySrcHit'
     'EnemyCastEndMechanic' = 'EnemyCastEnd'
     'EnemyDstBuffApplyMechanic' = 'EnemyDstBuffApply'
     'AchievementEligibilityMechanic' = 'Achievement'
     'SpawnMechanic' = 'Spawn'
     'EnemyDstBuffRemoveMechanic' = 'EnemyDstBuffRemove'
     'PlayerDstBuffRemoveMechanic' = 'PlayerDstBuffRemove'
+    'PlayerDstFirstHealthDamageHitMechanic' = 'PlayerDstFirstHit'
+    'EnemyStatusMechanic`1' = 'EnemyDead'
+    'PlayerDstBuffRemoveSingleMechanic' = 'PlayerDstBuffRemoveSingle'
     'PlayerSrcHealthDamageHitMechanic' = 'PlayerSrcHit'
     'PlayerCastStartMechanic' = 'PlayerCastStart'
+    'PlayerCastEndMechanic' = 'PlayerCastEnd'
     'PlayerSrcBuffApplyMechanic' = 'PlayerSrcBuffApply'
     'PlayerSrcBuffRemoveSingleFromMechanic' = 'PlayerSrcBuffRemoveSingleFrom'
     'PlayerSrcBuffRemoveFromMechanic' = 'PlayerSrcBuffRemoveFrom'
@@ -33,31 +40,46 @@ $kinds = @{
     'PlayerDstEffectMechanic' = 'PlayerDstEffect'
     'PlayerSrcEffectMechanic' = 'PlayerSrcEffect'
     'EnemySrcEffectMechanic' = 'EnemySrcEffect'
+    'EnemySrcEnemyDstBuffApplyMechanic' = 'EnemySrcEnemyDstBuffApply'
+    'PlayerSrcHealthDamageMechanic' = 'PlayerSrcDamage'
+    'PlayerBreakbarDamageMechanic' = 'PlayerBreakbarDamage'
+    'PlayerSrcPlayerDstBuffApplyMechanic' = 'PlayerSrcPlayerDstBuffApply'
 }
 # the effect mechanics list GUIDs instead of ids and are only enabled by effect data
 $effectKinds = @('PlayerDstEffect', 'PlayerSrcEffect', 'EnemySrcEffect')
 # the filters each kind can evaluate ('dur' stands for the duration comparisons)
 $allowed = @{
-    'PlayerDstHit' = @('', 'nostab', 'damage', 'species', 'buff')
-    'PlayerDstBuffApply' = @('', 'applied', 'species')
-    'PlayerSrcBuffApply' = @('', 'species')
-    'PlayerSrcBuffRemoveSingleFrom' = @('')
-    'PlayerSrcBuffRemoveFrom' = @('toplayer')
-    'EnemyDstBuffRemoveSingle' = @('byplayer')
+    'PlayerDstHit' = @('', 'nostab', 'damage', 'species', 'buff', 'anyhit', 'modeskill')
+    'PlayerDstBuffApply' = @('', 'noapply', 'applied', 'species', 'clamp', 'nostab&applied', 'firstbee', 'notfirstbee')
+    'PlayerSrcBuffApply' = @('', 'species', 'pickedecho', 'firstonly')
+    'PlayerSrcBuffRemoveSingleFrom' = @('', 'alive')
+    'PlayerSrcBuffRemoveFrom' = @('', 'toplayer', 'species')
+    'EnemyDstBuffRemoveSingle' = @('', 'byplayer', 'alive')
     'PlayerSrcAllHit' = @('species')
     'Spawn' = @('')
-    'EnemyDstBuffRemove' = @('', 'species')
-    'PlayerDstBuffRemove' = @('', 'species')
-    'PlayerSrcHit' = @('', 'species')
-    'PlayerCastStart' = @('', 'dur', 'interrupted', 'notinterrupted')
-    'PlayerDstDamage' = @('killed', 'downed', 'downedorkilled', 'species')
+    'EnemySrcMissile' = @('', 'species', 'reflected', 'notreflected')
+    'EnemySrcDamage' = @('species', 'toplayer')
+    'EnemySrcHit' = @('species', 'toplayer')
+    'EnemyDstBuffRemove' = @('', 'species', 'removed')
+    'PlayerDstBuffRemoveSingle' = @('')
+    'EnemyDead' = @('')
+    'PlayerDstFirstHit' = @('notdowned')
+    'PlayerDstBuffRemove' = @('', 'species', 'dhuumbomb', 'removed', 'nodead', 'nostab&removed', 'sacrificed')
+    'PlayerSrcHit' = @('', 'species', 'minions')
+    'PlayerCastStart' = @('', 'dur', 'interrupted', 'notinterrupted', 'knowncast')
+    'PlayerCastEnd' = @('', 'dur', 'interrupted', 'notinterrupted')
+    'PlayerDstDamage' = @('', 'todowned', 'killed', 'downed', 'downedorkilled', 'species')
     'EnemyCastStart' = @('', 'dur', 'interrupted', 'notinterrupted')
     'EnemyCastEnd' = @('', 'dur', 'interrupted', 'notinterrupted')
-    'EnemyDstBuffApply' = @('', 'species', 'speciesbuff')
+    'EnemyDstBuffApply' = @('', 'incast', 'species', 'speciesbuff', 'nobuffs', 'hp')
     'Achievement' = @('lost', 'kept')
     'PlayerDstEffect' = @('')
     'PlayerSrcEffect' = @('')
     'EnemySrcEffect' = @('')
+    'EnemySrcEnemyDstBuffApply' = @('', 'species')
+    'PlayerSrcDamage' = @('', 'species')
+    'PlayerBreakbarDamage' = @('', 'species', 'pickedecho')
+    'PlayerSrcPlayerDstBuffApply' = @('')
 }
 $filterOf = @{}
 foreach ($f in (Import-Csv -Delimiter "`t" -LiteralPath $Filters -Encoding UTF8)) {
@@ -77,6 +99,31 @@ function Get-FilterExpr([string]$code) {
         '^species:(to|by)=([-0-9,]+)(&direct)?$' { return "Filter::Species(Side::$(if ($Matches[1] -eq 'to') { 'To' } else { 'By' }), &[$($Matches[2])])" }
         '^speciesbuff:(\d+),(\d+),(has|no),(\d+)$' { return "Filter::SpeciesBuff { species: $($Matches[1]), buff: $($Matches[2]), present: $(if ($Matches[3] -eq 'has') { 'true' } else { 'false' }), delay: $($Matches[4]) }" }
         '^buff:([0-9]+),(has|no),([0-9]+),([0-9]+)$' { return "Filter::TargetBuff { buff: $($Matches[1]), present: $(if ($Matches[2] -eq 'has') { 'true' } else { 'false' }), delay: $($Matches[3]), window: $($Matches[4]) }" }
+        '^nobuffs:([0-9,]+):([0-9]+)$' { return "Filter::TargetNoBuffs { buffs: &[$($Matches[1])], delay: $($Matches[2]) }" }
+        '^clamp$' { return 'Filter::Clamped' }
+        '^hp:(-?[0-9]+):([0-9]+)$' { return "Filter::TargetHealth { min: $($Matches[1]), max: $($Matches[2]) }" }
+        '^alive$' { return 'Filter::TargetAlive' }
+        '^reflected$' { return 'Filter::Reflected' }
+        '^notreflected$' { return 'Filter::NotReflected' }
+        '^pickedecho:(\d+),(\d+),(\d+)$' { return "Filter::SpeciesPlayerBuff { species: $($Matches[1]), buff: $($Matches[2]), window: $($Matches[3]) }" }
+        '^nodead:(\d+)$' { return "Filter::NoDeathNear { window: $($Matches[1]) }" }
+        '^firstonly:(\d+):(\d+)$' { return "Filter::FirstApplication { buff: $($Matches[1]), delay: $($Matches[2]) }" }
+        '^nostab&applied=(\d+)$' { return "Filter::NoStabilityApplied($($Matches[1]))" }
+        '^nostab&removed$' { return 'Filter::NoStabilityRemoved' }
+        '^sacrificed:ended:(\d+)$' { return "Filter::RemovedAlive { min: $($Matches[1]) }" }
+        '^sacrificed:failed:(\d+)$' { return "Filter::RemovedShortOrDead { min: $($Matches[1]) }" }
+        '^firstbee$' { return 'Filter::FirstBee(true)' }
+        '^notfirstbee$' { return 'Filter::FirstBee(false)' }
+        '^minions$' { return 'Filter::WithMinions' }
+        '^anyhit$' { return 'Filter::None' }
+        '^incast:(-?\d+):(\d+):(in|out)$' { return "Filter::SpeciesInCast { species: $($Matches[1]), skill: $($Matches[2]), inside: $(if ($Matches[3] -eq 'in') { 'true' } else { 'false' }) }" }
+        '^todowned$' { return 'Filter::TargetDowned' }
+        '^notdowned$' { return 'Filter::TargetNotDowned' }
+        '^knowncast$' { return 'Filter::CastCompleted' }
+        '^dhuumbomb$' { return 'Filter::DhuumBomb' }
+        '^noapply:(\d+):(\d+)$' { return "Filter::NoNearApply { buff: $($Matches[1]), window: $($Matches[2]) }" }
+        '^removed:(gt|le):(\d+)$' { return $(if ($Matches[1] -eq 'gt') { "Filter::RemovedAbove($($Matches[2]))" } else { "Filter::RemovedAtMost($($Matches[2]))" }) }
+        '^modeskill:(\d+):(cm|nm)$' { return "Filter::SkillOrMode { skill: $($Matches[1]), challenge: $(if ($Matches[2] -eq 'cm') { 'true' } else { 'false' }) }" }
         '^byplayer$' { return 'Filter::ByPlayer' }
         '^toplayer$' { return 'Filter::ToPlayer' }
         '^interrupted$' { return 'Filter::Interrupted' }
@@ -101,8 +148,20 @@ L '    /// A hit (`HasHit`) of one of the skills on a player (`PlayerDstHealthDa
 L '    PlayerDstHit,'
 L '    /// One of the buffs applied to a player (`PlayerDstBuffApplyMechanic`).'
 L '    PlayerDstBuffApply,'
+L '    /// One stack of the buff removed from a player (`PlayerDstBuffRemoveSingleMechanic`).'
+L '    PlayerDstBuffRemoveSingle,'
+L '    /// The first hit of one of the skills by an agent on a player (`PlayerDstFirstHealthDamageHitMechanic`).'
+L '    PlayerDstFirstHit,'
+L '    /// A death record of an enemy of one of the species in `ids` (`EnemyStatusMechanic<DeadEvent>`, Qadim: pyres).'
+L '    EnemyDead,'
 L '    /// Any damage event with one of the skills on a player (`PlayerDstHealthDamageMechanic`).'
 L '    PlayerDstDamage,'
+L '    /// Damage of one of the skills by an enemy (`EnemySrcHealthDamageMechanic`).'
+L '    EnemySrcDamage,'
+L '    /// Hit of one of the skills by an enemy (`EnemySrcHealthDamageHitMechanic`).'
+L '    EnemySrcHit,'
+L '    /// A missile of one of the skills an enemy created (`EnemySrcMissileMechanic`).'
+L '    EnemySrcMissile,'
 L '    /// The start of an animated cast of one of the skills by an enemy (`EnemyCastStartMechanic`).'
 L '    EnemyCastStart,'
 L '    /// The end of an animated cast of one of the skills by an enemy (`EnemyCastEndMechanic`).'
@@ -129,6 +188,8 @@ L '    /// A hit of a player with one of the skills (`PlayerSrcHealthDamageHitMe
 L '    PlayerSrcHit,'
 L '    /// The start of an animated cast of one of the skills by a player (`PlayerCastStartMechanic`).'
 L '    PlayerCastStart,'
+L '    /// The end of an animated cast of one of the skills by a player (`PlayerCastEndMechanic`).'
+L '    PlayerCastEnd,'
 L '    /// One of the buffs a player applied (`PlayerSrcBuffApplyMechanic`).'
 L '    PlayerSrcBuffApply,'
 L '    /// An effect located at a player (`PlayerDstEffectMechanic`).'
@@ -137,6 +198,14 @@ L '    /// An effect a player created (`PlayerSrcEffectMechanic`).'
 L '    PlayerSrcEffect,'
 L '    /// An effect an enemy or the environment created (`EnemySrcEffectMechanic`).'
 L '    EnemySrcEffect,'
+L '    /// One of the buffs an enemy applied to an enemy (`EnemySrcEnemyDstBuffApplyMechanic`).'
+L '    EnemySrcEnemyDstBuffApply,'
+L '    /// Any damage event with one of the skills by a player (`PlayerSrcHealthDamageMechanic`).'
+L '    PlayerSrcDamage,'
+L '    /// Breakbar damage of a player (`PlayerBreakbarDamageMechanic`); no skill ids.'
+L '    PlayerBreakbarDamage,'
+L '    /// One of the buffs a player applied to a player (`PlayerSrcPlayerDstBuffApplyMechanic`).'
+L '    PlayerSrcPlayerDstBuffApply,'
 L '}'
 L ''
 L '/// The agent of the event whose species is checked.'
@@ -198,6 +267,102 @@ L '        delay: i64,'
 L '        /// Window around that time, in ms (0 for the point in time).'
 L '        window: i64,'
 L '    },'
+L '    /// The time of the event is not before the start of the fight (`UsingTimeClamper`).'
+L '    Clamped,'
+L '    /// The health percent of the target when the event happens is within `min..=max` (-1 without health updates).'
+L '    TargetHealth {'
+L '        /// Lowest percent.'
+L '        min: i64,'
+L '        /// Highest percent.'
+L '        max: i64,'
+L '    },'
+L '    /// The agent the buff is removed from is not dead within 10 ms of the event (`!To.IsDead`).'
+L '    TargetAlive,'
+L '    /// The missile was launched back at its source (`UsingReflected`).'
+L '    Reflected,'
+L '    /// The missile was not launched back at its source (`UsingNotReflected`).'
+L '    NotReflected,'
+L '    /// The target is of the species and a player has the buff within `window` ms (Dhuum, picked up by an echo).'
+L '    SpeciesPlayerBuff {'
+L '        /// Species id.'
+L '        species: i64,'
+L '        /// Buff id.'
+L '        buff: i64,'
+L '        /// Window around the event, in ms.'
+L '        window: i64,'
+L '    },'
+L '    /// The affected player has no death record within `window` ms of the event.'
+L '    NoDeathNear {'
+L '        /// Window around the event, in ms.'
+L '        window: i64,'
+L '    },'
+L '    /// An initial application more than `delay` ms after the first event of the buff on the target does not count.'
+L '    FirstApplication {'
+L '        /// Buff id.'
+L '        buff: i64,'
+L '        /// Tolerance in ms.'
+L '        delay: i64,'
+L '    },'
+L '    /// The player has no stability 10 ms before and the buff is applied for exactly this long.'
+L '    NoStabilityApplied(i64),'
+L '    /// The player has no stability 10 ms before and the removal took some duration.'
+L '    NoStabilityRemoved,'
+L '    /// The buff removal took more than `min` ms and the player did not die at the time (Matthias).'
+L '    RemovedAlive {'
+L '        /// Longest removed duration that still counts as failed, in ms.'
+L '        min: i64,'
+L '    },'
+L '    /// The buff removal took up to `min` ms or the player died at the time (Matthias).'
+L '    RemovedShortOrDead {'
+L '        /// Longest removed duration that counts as failed, in ms.'
+L '        min: i64,'
+L '    },'
+L '    /// Whether no other player had the biting swarm shortly before (`true`: the first application).'
+L '    FirstBee(bool),'
+L '    /// A hit by a minion of a player counts for the player.'
+L '    WithMinions,'
+L '    /// The buff was removed with a duration above the value in ms (`RemovedDuration >`).'
+L '    RemovedAbove(i64),'
+L '    /// The buff was removed with a duration of at most the value in ms (`RemovedDuration <=`).'
+L '    RemovedAtMost(i64),'
+L '    /// The affected player is downed when the event happens.'
+L '    TargetDowned,'
+L '    /// The affected player is not downed when the event happens.'
+L '    TargetNotDowned,'
+L '    /// The cast was not interrupted and has a known end.'
+L '    CastCompleted,'
+L '    /// Dhuum: the bomb was triggered by hand (`Dhuum` Bomb Trig).'
+L '    DhuumBomb,'
+L '    /// The player got no application of the buff within `window` ms of the event.'
+L '    NoNearApply {'
+L '        /// Buff id.'
+L '        buff: i64,'
+L '        /// Window around the event, in ms.'
+L '        window: i64,'
+L '    },'
+L '    /// The target is of the species and is (`inside`) or is not in an animated cast of the skill.'
+L '    SpeciesInCast {'
+L '        /// Species id.'
+L '        species: i64,'
+L '        /// Skill id of the cast.'
+L '        skill: i64,'
+L '        /// Whether the target has to be in the cast.'
+L '        inside: bool,'
+L '    },'
+L '    /// The skill is the one, or the encounter is (not) in challenge mode.'
+L '    SkillOrMode {'
+L '        /// Skill id.'
+L '        skill: i64,'
+L '        /// Whether the other records need challenge mode.'
+L '        challenge: bool,'
+L '    },'
+L '    /// The target has none of the buffs `delay` ms before the event (`!To.HasBuff` for each).'
+L '    TargetNoBuffs {'
+L '        /// Buff ids.'
+L '        buffs: &''static [i64],'
+L '        /// How long before the event the buffs are looked for, in ms.'
+L '        delay: i64,'
+L '    },'
 L '    /// The target is of the species and has (`present`) or has not a buff `delay` ms before the event (`HasBuff`).'
 L '    SpeciesBuff {'
 L '        /// Species id.'
@@ -244,7 +409,7 @@ foreach ($r in $rows) {
         [void]$items.Add([pscustomobject]@{ Row = $r; Name = $r.Short; Stab = 'none'; Trigger = [int]$r.Trigger })
     } elseif ($r.Type -eq 'SubMechanic') {
         $info = $filterOf["$($r.Logic)|SubMechanic|$($r.Short)"]
-        if ($info -notmatch '^sub:(.*):(stab|nostab)$') { continue }
+        if ($info -notmatch '^sub:(.*):(stab|nostab|firstbee|notfirstbee)$') { continue }
         $parent = $rows | Where-Object { $_.Trigger -eq $r.Trigger -and $_.Logic -eq $r.Logic -and $_.Short -eq $Matches[1] -and $kinds.ContainsKey($_.Type) } | Select-Object -First 1
         if ($parent) {
             [void]$items.Add([pscustomobject]@{ Row = $parent; Name = $r.Short; Stab = $Matches[2]; Trigger = [int]$r.Trigger })
@@ -254,29 +419,48 @@ foreach ($r in $rows) {
 foreach ($item in ($items | Sort-Object Trigger)) {
     $r = $item.Row
     $stab = $item.Stab
+    $subCode = ''
+    if ($stab -eq 'firstbee' -or $stab -eq 'notfirstbee') { $subCode = $stab; $stab = 'sub' }
     $kind = $kinds[$r.Type]
     $isEffect = $effectKinds -contains $kind
+    # the pyres of Qadim by species: protect -4, stability -5, retaliation -6 (before the May 2021 balance), resolution -13
+    $deadIds = ''
+    if ($kind -eq 'EnemyDead') {
+        $deadIds = switch ($r.Short) { 'Pyre.P.K' { '-4' } 'Pyre.S.K' { '-5' } 'Pyre.R.K' { if ($r.MaxBuild -eq '115190') { '-6' } else { '-13' } } default { '' } }
+        if (-not $deadIds) { continue }
+    }
     # an effect mechanic's only condition is that the log has effect data
-    $enables = if ($isEffect) { '1' } else { '0' }
-    if ($r.Clamper -ne '0' -or $r.Enables -ne $enables -or $r.Minions -ne '0') { continue }
+    $enables = if ($isEffect -or $kind -eq 'EnemySrcMissile') { '1' } else { '0' }
+    if ($r.Enables -ne $enables) { continue }
+    # the minions of a player count for a hit by the player
+    if ($r.Minions -ne '0' -and $kind -ne 'PlayerSrcHit') { continue }
     # a mechanic that is ignored only shows through its sub mechanics
     if ($stab -eq 'none' -and $r.Ignored -ne '0') { continue }
     $code = ''
     if ($r.Checkers -ne '0') {
-        if ($r.Checkers -ne '1') { continue }
+        if ($r.Checkers -ne '1' -and $r.Checkers -ne '2') { continue }
         $code = $filterOf["$($r.Logic)|$($r.Type)|$($r.Short)"]
+        # the mechanics of the shared base class of the Shattered Observatory encounters
+        if (-not $code -and @('Skorvald', 'Arkk', 'Artsariiv') -contains $r.Logic) { $code = $filterOf["ShatteredObservatory|$($r.Type)|$($r.Short)"] }
         if (-not $code) { continue }
+        if ($r.Checkers -eq '2' -and $code -notmatch '^nostab&') { continue }
     }
-    $base = if ($code -match '^dur') { 'dur' } elseif ($code -match '^applied=') { 'applied' } elseif ($code -match '^species:') { 'species' } elseif ($code -match '^speciesbuff:') { 'speciesbuff' } elseif ($code -match '^buff:') { 'buff' } else { $code }
-    # the stable species with negative ids (gadgets) are not known here, only the permanent embodiments
-    if ($code -match '^species:' -and (((($code -split '=')[1] -replace '&direct', '') -split ',') | Where-Object { [int]$_ -lt 0 -and ([int]$_ -gt -53 -or [int]$_ -lt -58) })) { continue }
+    if ($subCode) { if ($code) { continue } else { $code = $subCode } }
+    if ($r.Minions -ne '0') { if ($code) { continue } else { $code = 'minions' } }
+    # the time clamper `Math.Max(encounterPhase.Start, time)` of the buff applications to players
+    if ($r.Clamper -ne '0') {
+        if ($code -eq '' -and $kind -eq 'PlayerDstBuffApply') { $code = 'clamp' } else { continue }
+    }
+    $base = if ($code -match '^dur') { 'dur' } elseif ($code -match '^applied=') { 'applied' } elseif ($code -match '^species:') { 'species' } elseif ($code -match '^speciesbuff:') { 'speciesbuff' } elseif ($code -match '^buff:') { 'buff' } elseif ($code -match '^nobuffs:') { 'nobuffs' } elseif ($code -match '^hp:') { 'hp' } elseif ($code -match '^incast:') { 'incast' } elseif ($code -match '^noapply:') { 'noapply' } elseif ($code -match '^removed:') { 'removed' } elseif ($code -match '^modeskill:') { 'modeskill' } elseif ($code -match '^pickedecho:') { 'pickedecho' } elseif ($code -match '^nostab&applied=') { 'nostab&applied' } elseif ($code -match '^sacrificed:') { 'sacrificed' } elseif ($code -match '^nodead:') { 'nodead' } elseif ($code -match '^firstonly:') { 'firstonly' } else { $code }
+    # the stable species with negative ids (gadgets) are not known here, only the permanent embodiments and the pushable void amalgamate (-23)
+    if ($code -match '^species:' -and (((($code -split '=')[1] -replace '&direct', '') -split ',') | Where-Object { [int]$_ -lt 0 -and [int]$_ -ne -23 -and [int]$_ -ne -35 -and [int]$_ -ne -62 -and [int]$_ -ne -63 -and [int]$_ -ne -93 -and ([int]$_ -gt -53 -or [int]$_ -lt -58) })) { continue }
     if ($allowed[$kind] -notcontains $base) { continue }
     # the hits of all skills only count direct damage, which only that check says
     if (($kind -eq 'PlayerSrcAllHit') -ne ($code -match '&direct')) { continue }
     # negative ids are gadget interactions and emotes, no animated casts
-    if ($kind -eq 'PlayerCastStart' -and $r.Ids -match '-') { continue }
+    if ($kind -in @('PlayerCastStart', 'PlayerCastEnd') -and $r.Ids -match '-' -and $r.Ids -ne '-58') { continue }
     $name = $item.Name.Replace('\', '\\').Replace('"', '\"')
-    $ids = $r.Ids
+    $ids = if ($deadIds) { $deadIds } else { $r.Ids }
     $guids = ''
     if ($isEffect) {
         # the 16 bytes in reading order of the 32 hex digits, as in ei-data's effect_guids

@@ -11,6 +11,8 @@ AiKeeperOfThePeak	PlayerDstHealthDamageMechanic	Mtr.H	downedorkilled
 AiKeeperOfThePeak	SubMechanic	L.Wnd.Burst	sub:Wnd.Brst.:nostab
 Arkk	EnemyCastEndMechanic	Pull CC Fail	dur>3200
 Arkk	EnemyCastEndMechanic	Pull CCed	dur<3200
+Arkk	EnemyDstBuffApplyMechanic	CC.Fail	incast:17759:39645:out
+Arkk	EnemyDstBuffApplyMechanic	CCed	incast:17759:39645:in
 BanditTrio	PlayerDstBuffApplyMechanic	Blinded	species:by=16137
 BanditTrio	PlayerDstBuffApplyMechanic	Burning	species:by=16125
 BanditTrio	PlayerSrcBuffApplyMechanic	Hit Cage	species:to=-46
@@ -19,6 +21,7 @@ BanditTrio	PlayerSrcHealthDamageHitMechanic	Beehive.H.B	species:to=16088
 Boneskinner	EnemyCastEndMechanic	D.Darkness	notinterrupted
 Boneskinner	EnemyCastEndMechanic	D.Torch	notinterrupted
 Boneskinner	EnemyCastEndMechanic	D.Wind	notinterrupted
+Cairn	EnemySrcMissileMechanic	Refl.KB	reflected
 Cairn	SubMechanic	Green.C	sub:Std.Green:nostab
 Cairn	SubMechanic	Stab.Green.C	sub:Std.Green:stab
 ConjuredAmalgamate	PlayerDstHealthDamageHitMechanic	Ground	damage
@@ -36,6 +39,8 @@ DecimaTheStormsinger	AchievementEligibilityMechanic	BugDance.Achiv.K	kept
 DecimaTheStormsinger	AchievementEligibilityMechanic	BugDance.Achiv.L	lost
 DecimaTheStormsinger	PlayerDstHealthDamageHitMechanic	FluxInc.H	buff:74904,has,0,10
 DecimaTheStormsinger	PlayerDstHealthDamageHitMechanic	SparkAuraInc.H	buff:74659,has,0,10
+DecimaTheStormsinger	PlayerDstHealthDamageMechanic	Earthrend.Dwn	todowned
+DecimaTheStormsinger	PlayerDstHealthDamageMechanic	SeisCrash.Dwn	todowned
 DecimaTheStormsinger	SubMechanic	Earthrend.CC	sub:Earthrend.H:nostab
 DecimaTheStormsinger	SubMechanic	SeisCrash.CC	sub:SeisCrash.H:nostab
 DecimaTheStormsinger	SubMechanic	SeisRepos.CC	sub:SeisRepos.H:nostab
@@ -43,12 +48,19 @@ Deimos	EnemyCastEndMechanic	TP CC Fail	dur>=2200
 Deimos	EnemyCastEndMechanic	TP CCed	dur<2200
 Deimos	EnemyCastEndMechanic	Thief CC Fail	dur>=4400
 Deimos	EnemyCastEndMechanic	Thief CCed	dur<4400
+Deimos	PlayerDstFirstHealthDamageHitMechanic	Oil T.	notdowned
 Deimos	PlayerDstHealthDamageHitMechanic	Mind Crush	damage
+Dhuum	PlayerBreakbarDamageMechanic	Echo.BrkDmg	pickedecho:19628,49125,10
 Dhuum	PlayerCastEndMechanic	Eth.Seal.F	interrupted
 Dhuum	PlayerCastEndMechanic	Eth.Seal.I	notinterrupted
 Dhuum	PlayerCastStartMechanic	Eth.Seal.S	notinterrupted
 Dhuum	PlayerDstBuffApplyMechanic	SupSpeed.Orb	species:by=19481
+Dhuum	PlayerDstBuffRemoveMechanic	Bomb Trig	dhuumbomb
+Dhuum	PlayerDstBuffRemoveMechanic	F Echo	nodead:150
 Dhuum	PlayerDstHealthDamageHitMechanic	Shackles dmg	damage
+Dhuum	PlayerSrcBuffApplyMechanic	Echo.BrkCndApp1	pickedecho:19628,49125,10
+Dhuum	PlayerSrcBuffApplyMechanic	Echo.BrkCndApp2	pickedecho:19628,49125,10
+Dhuum	PlayerSrcBuffApplyMechanic	Mess Fix	firstonly:47702:10
 Ensolyss	EnemyCastEndMechanic	CC.E Fail	dur>=15260
 Ensolyss	EnemyCastEndMechanic	CCed	dur<15260
 Escort	PlayerDstHealthDamageMechanic	Mine.H	species:by=-35
@@ -70,6 +82,7 @@ GreerTheBlightbringer	EnemySrcEnemyDstBuffApplyMechanic	Empowered.E	species:to=2
 GreerTheBlightbringer	EnemySrcEnemyDstBuffApplyMechanic	Empowered.Ge	species:to=26771
 GreerTheBlightbringer	EnemySrcEnemyDstBuffApplyMechanic	Empowered.Gr	species:to=26725
 GreerTheBlightbringer	EnemySrcEnemyDstBuffApplyMechanic	Empowered.R	species:to=26742
+GreerTheBlightbringer	PlayerDstBuffApplyMechanic	ErupRot.Dwn	todowned
 GreerTheBlightbringer	PlayerDstBuffRemoveMechanic	BoonCorrupt	species:by=26725,26771,26742,26859
 GreerTheBlightbringer	PlayerDstHealthDamageHitMechanic	Rake.H	nostab
 GreerTheBlightbringer	PlayerDstHealthDamageHitMechanic	Sweep.H	nostab
@@ -81,6 +94,9 @@ GuardiansGlade	AchievementEligibilityMechanic	Achiv.Sand.L	lost
 GuardiansGlade	EnemySrcHealthDamageMechanic	Ate Artifact	species:to=27663
 GuardiansGlade	EnemySrcHealthDamageMechanic	Ate Croc	species:to=27658
 GuardiansGlade	EnemySrcHealthDamageMechanic	Ate Player	toplayer
+GuardiansGlade	PlayerDstHealthDamageMechanic	Player Eaten	species:by=27124
+GuardiansGlade	SubMechanic	Bee.Cntmntd	sub:Bee:notfirstbee
+GuardiansGlade	SubMechanic	Bee.First	sub:Bee:firstbee
 GuardiansGlade	SubMechanic	ClawSlam.CC	sub:ClawSlam.H:nostab
 GuardiansGlade	SubMechanic	CrocTackle.CC	sub:CrocTackle.H:nostab
 GuardiansGlade	SubMechanic	LightStk.CC	sub:LightStk.H:nostab
@@ -89,8 +105,11 @@ GuardiansGlade	SubMechanic	Tornado.CC	sub:Tornado.H:nostab
 HarvestTemple	AchievementEligibilityMechanic	NopeRopes.Achiv.K	kept
 HarvestTemple	AchievementEligibilityMechanic	NopeRopes.Achiv.L	lost
 HarvestTemple	PlayerDstHealthDamageHitMechanic	Kick.H	nostab
+HarvestTemple	PlayerDstHealthDamageHitMechanic	Red.H	anyhit
 HarvestTemple	PlayerDstHealthDamageHitMechanic	Scream.G.CC	nostab
 HarvestTemple	PlayerDstHealthDamageHitMechanic	Stomp.CC	nostab
+HarvestTemple	PlayerDstHealthDamageHitMechanic	VoidExp.Champ.H	modeskill:64585:nm
+HarvestTemple	PlayerDstHealthDamageHitMechanic	VoidExp.H	modeskill:65595:cm
 HarvestTemple	PlayerSrcAllHealthDamageHitsMechanic	Orb Push	species:to=-23,23956&direct
 HarvestTemple	SubMechanic	Charge.CC	sub:Charge.H:nostab
 HarvestTemple	SubMechanic	GlaSlam.CC	sub:GlaSlam.H:nostab
@@ -103,20 +122,32 @@ KainengOverlook	AchievementEligibilityMechanic	TextReflx.Achiv.L	lost
 KainengOverlook	PlayerDstBuffApplyMechanic	Fixated.E	species:by=24261,25236
 KainengOverlook	PlayerDstBuffApplyMechanic	Fixated.M	species:by=24254,25280
 KainengOverlook	PlayerDstHealthDamageMechanic	Bomb.D	downed
+KeepConstruct	EnemyDstBuffApplyMechanic	M.B.# 33%	hp:-1:40
+KeepConstruct	EnemyDstBuffApplyMechanic	M.B.# 66%	hp:60:70
 KeepConstruct	PlayerDstHealthDamageHitMechanic	BR.Orb	buff:35091,no,0,0
 KeepConstruct	PlayerDstHealthDamageHitMechanic	BW.Orb	buff:35109,no,0,0
 KeepConstruct	PlayerDstHealthDamageHitMechanic	GR.Orb	buff:35091,has,0,0
 KeepConstruct	PlayerDstHealthDamageHitMechanic	GW.Orb	buff:35109,has,0,0
 KeepConstruct	PlayerSrcAllHealthDamageHitsMechanic	Core Hit	species:to=16261&direct
+Matthias	EnemyDstBuffApplyMechanic	Bubble	nobuffs:34518,34376:100
+Matthias	EnemySrcMissileMechanic	N.Refl.Shards	notreflected
+Matthias	PlayerDstBuffApplyMechanic	Icy KD	nostab&applied=10000
+Matthias	PlayerDstBuffRemoveMechanic	CC.End	sacrificed:ended:25
+Matthias	PlayerDstBuffRemoveMechanic	CC.Fail	sacrificed:failed:25
+Matthias	PlayerDstBuffRemoveMechanic	KD	nostab&removed
+Matthias	PlayerSrcHealthDamageHitMechanic	Refl.Jump Shards	minions
 MursaatOverseer	PlayerDstBuffApplyMechanic	Protect	applied=1000
 NexusOfEternity	AchievementEligibilityMechanic	TrueVisionary.Achiv.K	kept
 NexusOfEternity	AchievementEligibilityMechanic	TrueVisionary.Achiv.L	lost
 NexusOfEternity	EnemyDstBuffApplyMechanic	Emp.Vl	species:by=28106
+NexusOfEternity	EnemyDstBuffRemoveSingleMechanic	Emp.L	alive
 NexusOfEternity	EnemySrcEnemyDstBuffApplyMechanic	Emp.Sp	species:by=28033
 NexusOfEternity	EnemySrcEnemyDstBuffApplyMechanic	Emp.St	species:by=28017
 NexusOfEternity	EnemySrcEnemyDstBuffApplyMechanic	Emp.Sw	species:by=28107
 NexusOfEternity	EnemySrcMissileMechanic	Asp.OrbGen	species:by=28106,28017,28033,28107
+NexusOfEternity	PlayerDstBuffRemoveMechanic	Fixate.L	removed:gt:10
 NexusOfEternity	PlayerDstHealthDamageMechanic	WorldpierV.K	killed
+NexusOfEternity	PlayerSrcBuffRemoveSingleFromMechanic	Emp.R	alive
 NexusOfEternity	SubMechanic	AnnOrb.Shck.KD	sub:AnnOrb.Shck.H:nostab
 OldLionsCourt	AchievementEligibilityMechanic	AethAver.Achiv.K	kept
 OldLionsCourt	AchievementEligibilityMechanic	AethAver.Achiv.L	lost
@@ -143,6 +174,7 @@ River	EnemySrcHealthDamageHitMechanic	Tether Desmina	species:to=19828
 River	PlayerDstHealthDamageHitMechanic	Stun Bomb	nostab
 Sabetha	EnemyCastEndMechanic	CC.K Fail	dur>4400
 Sabetha	EnemyCastEndMechanic	CCed.K	dur<=4400
+Sabetha	PlayerCastStartMechanic	Kick Bomb	knowncast
 Sabetha	PlayerDstHealthDamageHitMechanic	Kick.B	nostab
 Sabetha	PlayerDstHealthDamageMechanic	Flamewall	killed
 Sabetha	PlayerDstHealthDamageMechanic	TimeB Down	downed
@@ -160,6 +192,8 @@ Samarog	PlayerDstHealthDamageMechanic	CC.Sam Fail	killed
 ShatteredObservatory	PlayerDstBuffApplyMechanic	Eye	applied=3000
 Siax	EnemyCastEndMechanic	CC.S Fail	dur>=15232
 Siax	EnemyCastEndMechanic	Phase Fail	dur>=20649
+Slothasor	EnemyDstBuffRemoveMechanic	CC.Slth Fail	removed:gt:120000
+Slothasor	EnemyDstBuffRemoveMechanic	CCed.Slth	removed:le:120000
 Slothasor	PlayerDstBuffApplyMechanic	Fear	applied=8000
 SooWon	EnemyDstBuffApplyMechanic	CCed	speciesbuff:35552,67763,no,10
 SooWon	PlayerDstHealthDamageMechanic	Failed Green	killed
@@ -191,8 +225,11 @@ TempleOfFebe	EnemyDstBuffApplyMechanic	Regret.K	speciesbuff:26049,70544,no,0
 TempleOfFebe	PlayerDstBuffRemoveMechanic	EnvGaze.Strip	species:by=25989,25967,-57
 TempleOfFebe	PlayerDstHealthDamageHitMechanic	EnrSmash.D	downed
 TwinLargos	PlayerDstHealthDamageHitMechanic	Wave	nostab
+TwistedCastle	PlayerDstBuffApplyMechanic	Still Waters (Removal)	noapply:34955:500
 UraTheSteamshrieker	AchievementEligibilityMechanic	Achiv.Hop.K	kept
 UraTheSteamshrieker	AchievementEligibilityMechanic	Achiv.Hop.L	lost
+UraTheSteamshrieker	PlayerBreakbarDamageMechanic	Titn.BrkDmg	species:to=26741,-93
+UraTheSteamshrieker	PlayerBreakbarDamageMechanic	Toxc.BrkDmg	species:to=-62
 UraTheSteamshrieker	PlayerDstHealthDamageHitMechanic	FullSteam.H	nostab
 UraTheSteamshrieker	PlayerDstHealthDamageHitMechanic	StnSlam.CC	nostab
 UraTheSteamshrieker	PlayerSrcBuffRemoveFromMechanic	Dispel.P	toplayer

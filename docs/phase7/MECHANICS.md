@@ -42,6 +42,21 @@ Zeiten sind relativ zum Kampfbeginn, nur Ereignisse im Kampf zählen.
 | `PlayerSrcAllHealthDamageHitsMechanic` | 2 | Direkte Treffer eines Spielers mit beliebiger Fertigkeit; nur mit der Prüfung auf die Spezies des Ziels |
 | `PlayerSrcBuffRemoveSingleFromMechanic`, `EnemyDstBuffRemoveSingleMechanic` | 2, 1 | Entfernen von Stapeln, je Stapel ein Ereignis: ein Datensatz "Entfernen alle" zählt so oft, wie er Stapel entfernt (`result`), ein Datensatz "Einzeln entfernen" (Merker 2) einmal. Quelle des Entfernens ist der Spieler (Ziel des Datensatzes); bei Gegnern ist das Ziel der Gegner und die Prüfung `byplayer` verlangt einen Spieler als Quelle. Diener sind nicht aufgelöst |
 | `PlayerSrcBuffRemoveFromMechanic` | 1 | Entfernen aller Stapel durch einen Spieler, einmal je Datensatz; Prüfung `toplayer`: das Ziel ist ein Spieler |
+| `skill:id,cm` / `skill:id,nm` (2) | Treffer auf Spieler | die Fertigkeit ist die genannte oder der Kampf ist im Challenge-Modus (bzw. nicht): Drachenleere, Explosion der Leere. Der Modus der Drachenleere (`GetLogMode`) ist ohne die Prüfung der Gesundheit der Leeren-Drachen portiert (sie werden aus einem Gadget erzeugt): mehr als 5 Leeren-Schmelzer gleichzeitig, sonst Rückfall über Erfolgs-Effekt, Leeren-Goliath oder Buff Leere-Ermächtigung |
+| `HasHit || IsNotADamageEvent` | Treffer auf Spieler | bei Treffer-Mechaniken wirkungslos (Treffer ist schon Voraussetzung) |
+| `PlayerDstBuffRemoveSingleMechanic` | 1 | Entfernen eines Stapels eines Buffs von einem Spieler (Vloxx: Aufstieg entfernt) |
+| `removed:gt:N` / `removed:le:N` (2) | Buff-Entfernen von Spielern und Gegnern | `RemovedDuration > N` bzw. `<= N` (Vloxx Fixierung verloren, Faultierion Betäubung gebrochen) |
+| Minen (`TargetID.Mine`, -35) | Spezies | McLeod: Agenten mit 1494 Leben und Hitbox 100 (`Escort.FindMines`) |
+| `EnemyStatusMechanic<DeadEvent>` (`EnemyDead`) | 4 | Tod der Scheiterhaufen-Wächter bei Qadim nach Spezies (Schutz -4, Stabilität -5, Vergeltung -6, Entschlossenheit -13): die Spezies folgt aus der ersten Position (`Qadim.FindPyres`), der Name ist `Protect`/`Stab`/`Retal`/`Resolution` plus Name, bei mehreren mit Nummer. `Pyre.K` (unbekannte Position) bleibt ohne Auswertung |
+| `PlayerDstFirstHealthDamageHitMechanic` | 1 | erster Treffer einer Quelle auf einen Spieler (Deimos, schwarzes Öl) mit der Prüfung, dass das Ziel nicht am Boden liegt |
+| `todowned`, `notdowned` | Schaden/Treffer auf Spieler | das Ziel liegt (nicht) am Boden: Segment vom Boden-Datensatz bis zum nächsten Statuswechsel |
+| `knowncast` | Zauber | nicht unterbrochen und mit bekanntem Ende (Sabetha, Schwere Bombe) |
+| `noapply:buff:ms` | Buff-Anwendung auf Spieler | keine Anwendung des Buffs auf das Ziel im Fenster (Spukende Statue, Beruhigende Wasser) |
+| `dhuumbomb` | Buff-Entfernen von Spielern | Dhuums Bombe von Hand ausgelöst: Entfernungsdauer ≥ 50, kein Großer Todesmarkierungs-Schaden und kein Tod innerhalb 100 ms, kein Sterbliche Windung innerhalb ±10 ms |
+| `incast:species:skill:in/out` | Buff-Anwendung auf Gegner | das Ziel der Spezies ist (nicht) in einem Zauber der Fertigkeit; Ende ist Beginn plus angekündigte Dauer plus 10 ms (Arkk: Breakbar misslungen oder gebrochen) |
+| Ethereal Seals, `DhuumEtherealSealInteract` (-58) | Zauber von Spielern | Gadgets ohne Leben, Hitbox 16, ohne Bewegung, an einer der 7 Positionen (`Dhuum.HandleEtherealSeals`); die Interaktion ist ein Zauber der Fertigkeit -58, unterbrochen bei Abbruch oder bei einem Ende, das weder `Ended` noch `GadgetViaReset` ist |
+| `PlayerCastEndMechanic` | 2 | Ende eines animierten Zaubers eines Spielers (Beginn plus Dauer; Qadim der Unvergleichliche: Flux-Disruptor aktiviert und deaktiviert) |
+| `EnemySrcHealthDamageHitMechanic` | 2 | Treffer (kein Zustandsschaden) von Gegnern auf ein Ziel der Spezies (Desmina: Bombe trifft Desmina) |
 | `PlayerCastStartMechanic` | 8 | Beginn eines animierten Zaubers eines Spielers (Zauber mit höchstens 1 ms fallen weg; negative Ids sind Interaktionen und Gesten, keine Zauber) |
 
 Gegner sind die Ziele der Logik und die Trash-Mobs ihrer Spezies-Liste (`GetTrashMobsIDs`, schon in `ei-data/targets`). Die animierten Zauber werden wie `CombatEventFactory.CreateCastEvents` gepaart: ein Beginn mit dem nächsten Ende derselben Fertigkeit (weicht die Dauer um mehr als 10 ms von der Zeit zwischen den Datensätzen ab, zählt diese), ein Beginn ohne Ende dauert die erwartete Zeit, höchstens bis zum Beginn des nächsten Zaubers des Wirkenden plus 10 ms, ein Ende ohne Beginn nur, wenn der Zauber vor dem Log begann. Nur Logs mit den Datensätzen für Animationsbeginn und -ende (arcdps ab 2019) sind ausgewertet.
@@ -74,7 +89,7 @@ Nicht portiert, weil sie eigene Berechnungen haben (mehrere Kämpfe, Buffs): Qad
 
 Die Abklingzeit (ICD) gilt nur im HTML, nicht im JSON, und wird deshalb nicht angewendet. Die Spielerliste ist wie in C# auf aktive Spieler beschränkt.
 
-Noch ohne Auswertung: `SubMechanic` mit eigenem Lambda (8), `EnemyStatus` (10), die übrigen Effekt-Typen (`EnemyDstEffect` und andere) und kleinere Typen. Mit anderem Zusatz (Lambda anderer Form, Untermechanik usw.) sind noch rund 400 Einträge aller Typen, darunter die Erfolgsbedingungen ohne Vorlage (siehe oben); sie brauchen je Mechanik Code.
+Noch ohne Auswertung: `SubMechanic` mit eigenem Lambda (8), `EnemyStatus` ohne Pyren (`Pyre.K`), die übrigen Effekt-Typen (`EnemyDstEffect` und andere) und kleinere Typen. Mit anderem Zusatz (Lambda anderer Form, Untermechanik usw.) sind noch rund 400 Einträge aller Typen, darunter die Erfolgsbedingungen ohne Vorlage (siehe oben); sie brauchen je Mechanik Code.
 
 ## Messung (103 Korpus-Logs)
 
@@ -82,13 +97,38 @@ Encounter-Mechaniken auf Spielern aus Daten: 1.703 Vergleiche (je Mechanik sorti
 
 Mechaniken auf Gegnern: 235 Vergleiche der Zeiten, **keine Abweichung**; bei den Grün-Effekten der Drachenleere (`S.Green`, 2 Logs) benennt C# die Quellen nach Drache und Himmelsrichtung ("Jormag Green E"), Rust nennt sie "Environment" (nur die Namen, `mechanics (enemy names)`). Die Namen der Gegner entsprechen denen von C# (`enemy_names` in `mechanics.rs`): Gleichnamige Ziele werden wie `NumericallyRenameSpecies` mit einer Zahl versehen; danach folgen die Umbenennungen der Logiken, die sich aus dem Log ergeben (Cerus: "Empowered …" bei dem Buff beim Auftauchen und "… (Permanent)" für Verkörperungen, die mit Cerus auftauchen und eine eigene Zählung haben; Deimos: Dieb, Trunkenbold, Spieler; Greer: "Godspoil Greer" mit Ereg; Ura: "Ura, the Steamshrieker" oder "Godscream Ura" nach den Lebenspunkten, vor arcdps 2026-09-29 "Elite/Champion/Legendary" für die Adds; Ai: "Elemental Ai, Keeper of the Peak") und zuletzt der Rang aus den Agenten-Informationen ("Veteran ", "Elite ", "Champion ", "Legendary "; arcdps ab 2026-09-29). Nicht portiert: die dunkle Ai, die Instanz Sunqua Peak, die Namen der übrigen Logiken (Splitter, Herzen, Phasen-Ziele, Xera und andere) und die Gemeinschaftsfarben der Trash-Mobs.
 
-Abdeckung (`mechanics (not produced)`): 103 Paare aus Log und Mechanik, die C# mit Ereignissen meldet, erzeugt Rust noch nicht (vorher 264), darunter Untermechaniken mit Lambda, Effekt-Mechaniken mit Zusatz (Lambda, Lebensdauer), Spieler-Buff-Prüfungen, Quellen-Spezies mit Zusatz und Lambdas anderer Form.
+Abdeckung (`mechanics (not produced)`): 0 Paare aus Log und Mechanik, die C# mit Ereignissen meldet, erzeugt Rust nicht mehr (vorher 18, davor 23, davor 31, davor 37, davor 43, davor 59, davor 65, davor 69, davor 72, davor 74, davor 78, davor 103, anfangs 264), darunter Untermechaniken mit Lambda, Effekt-Mechaniken mit Zusatz (Lambda, Lebensdauer), Spieler-Buff-Prüfungen, Quellen-Spezies mit Zusatz und Lambdas anderer Form.
+
+Neu seit der Zielliste und den Statistiken (alle ohne Abweichung gemessen):
+
+- **Schiebbare Leere-Verschmelzung** (Spezies -23, `HarvestTemple.EIEvtcParse`): ein Leere-Verschmelzungs-Agent, der Void Shell anwendet, hat diese Spezies; damit läuft `Orb Push` (zwei Logs, über 1.200 Ereignisse).
+- **Gegner-an-Gegner-Buff** (`EnemySrcEnemyDstBuffApply`, Greer): je ein Ereignis für die Quelle (über ihren Herrn, `CreditedBy`) und das Ziel.
+- **Spieler-Schaden** (`PlayerSrcHealthDamage`, jeder Schadensdatensatz mit dem Fertigkeits-Id) und **Spieler-an-Spieler-Buff** (`PlayerSrcPlayerDstBuffApply`, Dhuum-Fesseln: ein Ereignis für Quelle und Ziel).
+- **Mehrere fehlende Buffs** (`TargetNoBuffs`, Matthias Blutschild: `!To.HasBuff(A) && !To.HasBuff(B)` mit gleicher Vorlaufzeit).
+- **Zeitbegrenzer** auf den Kampfbeginn (`Filter::Clamped`, `Math.Max(encounterPhase.Start, time)` bei Buff-Anwendungen auf Spieler: Schleimling, Ura-Splitter und die Mursaat-Aktionen).
+- **Entfernen aller Stapel durch einen Spieler** ohne Prüfung (Mursaat-Aufseher, `Dispel`).
+
+Gelöst ist der Filter auf das Lebensprozent des Ziels (`GetCurrentHealthPercent`: Wert der letzten Aktualisierung bis zum Zeitpunkt, davor der erste, ohne Aktualisierung -1; Festenkonstrukt `M.B.#`, beide Formen des Lambdas, 246 Gegner-Vergleiche ohne Abweichung).
+
+Gelöst ist die "ist tot"-Prüfung (`!To.IsDead(t - 10, t + 10)`: ein Totsegment des Halters, vom Tod bis zum nächsten Statussatz, schneidet das Fenster; Vloxx `Emp.L` und `Emp.R`, 247 Gegner-Vergleiche ohne Abweichung).
+
+Gelöst sind die Geschoss-Mechaniken (`EnemySrcMissile`: Erzeugung, Starts über die Verfolgungsnummer, `UsingReflected` und `UsingNotReflected` als Start auf die eigene Quelle außer dem ersten; Matthias `N.Refl.Shards`, Vloxx `Asp.OrbGen`, Cairn `Refl.KB`; 250 Gegner-Vergleiche ohne Abweichung).
+
+Gelöst sind die Geysire von Ura (`FindGeysers`: Gadgets mit der Marker-GUID werden -93, mit dem Spawn-Effekt -62, mit dem Buff Verhärtete Kruste -63, übrige mit 448.200 Leben und Hitbox über 100 -62; jeder Schritt nimmt nur Gadgets ohne Spezies), dazu die Artenprüfung beim Entfernen aller Stapel (`Dispel.Sulf`, `Dispel.Titn`, `Dispel.Toxc`) und der Atempunkt-Schaden des Spielers (`Titn.BrkDmg`, `Toxc.BrkDmg`); 1.740 Encounter-Vergleiche ohne Abweichung.
+
+Gelöst sind drei Lambda-Formen: die Spezies des Ziels, solange ein Spieler vom Echo gehalten wird (`EchoBreakbarMechanicChecker`: Dhuum `Echo.BrkDmg`, `Echo.BrkCndApp1` und `Echo.BrkCndApp2`), das Befreien ohne Tod des Spielers im Umkreis von 150 ms (`F Echo`) und der Ausschluss späterer Anfangsanwendungen nach dem ersten Buff-Ereignis des Ziels (`Mess Fix`); dazu zählt bei Buffs, die ein Spieler anwendet, jetzt wie in C# (`CreditedBy`) der Herr einer Dienerin. 1.750 Encounter-Vergleiche ohne Abweichung.
+
+Gelöst sind außerdem: Kela (Untermechaniken `Bee.First` und `Bee.Cntmntd` über `IsFirstBee`, Fressen von Krokodil, Artefakt und Spielern über `EnemySrcHealthDamage` mit `ArcDPSGenericKill`, dazu `Player Eaten`; die Tötung ohne Quelle gehört wie in `OverrideGenericKillAmbushKillingBlows` der Kela, die zur gleichen Zeit da ist), Matthias (`Icy KD` und `KD` mit fehlender Stabilität plus Dauer, `CC.End` und `CC.Fail` über die Opferung ohne Tod des Spielers, `Refl.Jump Shards` mit Dienern); 1.768 Encounter- und 254 Gegner-Vergleiche ohne Abweichung.
+
+Gelöst sind zwei Achievements ohne Standardregel: Sabir, Charged Winds (Treffer durch Electrospark) und Qadim, Taking Turns (Tod des Spielers, Tod über den ganzen Kampf oder die Prüfung `CustomCheckTakingTurns`: ein Spieler, der eine Lampe zweimal betritt, bevor er sie über die Kraft der Lampe verlässt; Betreten heißt eine Position über -250 in der Lebenszeit der Lampe; die Lampen kommen aus dem Marker, der Test gilt für alle Spieler und trifft dann alle); 1.776 Encounter-Vergleiche ohne Abweichung.
+
+Nicht gelöst und deshalb weiter in der Abdeckungsliste: Geschossen mit Zusatz (Matthias `Refl.Jump Shards`), mit Zusatzcode im Lambda (Dhuum `Mess Fix`, Echos) und die Entschlossenheit von Qadim, die als Statusmechanik läuft (`Pyre.*.K`).
 
 Allgemeine Mechaniken:
 
-14 Mechaniken je Log, 1.442 Vergleiche (sortierte Liste aus Zeit und Spieler), **3 Abweichungen**:
+14 Mechaniken je Log, 1.442 Vergleiche (sortierte Liste aus Zeit und Spieler), **0 Abweichungen**:
 
-- **Lckt:** 3 Logs (Faultierion, Matthias zweimal): C# lässt einzelne Sperr-Ereignisse weg (bei Matthias genau die der geopferten Spieler, mit Quelle gleich Ziel und Dauer 10 s), die Regel dafür ist nicht gefunden. Quelle gleich Ziel allein ist es nicht (Fraenir hat solche Ereignisse, die zählen).
+- **Lckt:** die drei früheren Abweichungen (Faultierion, Matthias zweimal) kamen daher, dass Rust die Sperren während der Verwandlung oder Opferung dem Spieler zuordnete; seit der Umleitung auf den Stellvertreter (`special::redirect_incoming_damage`) stimmen sie.
 
 Die früheren DC-Abweichungen (Arkk, Kela, McLeod) waren keine künstlichen Ereignisse: es sind Despawn-Datensätze ohne Adresse, die C# über die Instanz-ID zuordnet.
 
