@@ -2,8 +2,8 @@
 //! gained, a damage skill that hits or an effect that starts is taken as a cast of a skill that has
 //! no animation.
 //!
-//! Ported: `BuffGainCastFinder`, `DamageCastFinder`, `EffectCastFinder` and
-//! `EffectCastFinderByDst` whose checkers are all ones a helper method of C# creates and the table
+//! Ported: `BuffGainCastFinder`, `DamageCastFinder`, `EffectCastFinder`, `EffectCastFinderByDst`,
+//! `MinionCommandCastFinder` and `MinionSpawnCastFinder` whose checkers are all ones a helper method of C# creates and the table
 //! knows (`ei_data::instant_casts::Check`: specialisation of the agents, a second effect of the
 //! same caster, effect around an agent), with or without minions. Finders with a delegate written
 //! inline, and the other kinds, are not ported; the result lists the skills for which every active
@@ -85,6 +85,14 @@ fn supported(def: &InstantCastDef) -> bool {
                 FinderKind::EffectCastFinder | FinderKind::EffectCastFinderByDst,
                 Trigger::Effect(_)
             )
+            | (
+                FinderKind::MinionCommandCastFinder,
+                Trigger::BuffOfSpecies(..)
+            )
+            | (
+                FinderKind::MinionSpawnCastFinder,
+                Trigger::Species(_) | Trigger::SpeciesList(_)
+            )
     ) && def.species_redirect == 0
         && def.swap == WeaponSwap::None
         && !def.checks.contains(&Check::Other)
@@ -151,6 +159,10 @@ type EffectRow = (i64, u64, Option<u64>, [f32; 3]);
 struct Context<'a> {
     specs: HashMap<u64, &'a str>,
     masters: &'a HashMap<u64, u64>,
+    /// The species of the agents.
+    species: &'a HashMap<u64, u32>,
+    /// The spawns of minions (agent, time), in the order of the log.
+    spawns: Vec<(u64, i64)>,
     effects: HashMap<[u8; 16], Vec<EffectRow>>,
 }
 
@@ -171,7 +183,7 @@ impl Context<'_> {
     }
 
     fn caster(&self, def: &InstantCastDef, key: u64) -> u64 {
-        if def.minions {
+        if def.minions || def.kind == FinderKind::MinionSpawnCastFinder {
             self.final_master(key)
         } else {
             key
@@ -244,6 +256,7 @@ impl Context<'_> {
 
 /// The records of a finder, with their index in the list of their kind (for the checkers that look
 /// at the other effects).
+#[allow(clippy::too_many_lines)]
 fn records_of(
     def: &InstantCastDef,
     context: &Context<'_>,
@@ -266,6 +279,66 @@ fn records_of(
             .get(&d)
             .map(|l| l.iter().enumerate().map(|(i, s)| (i, copy(s))).collect())
             .unwrap_or_default(),
+        Trigger::BuffOfSpecies(b, species) => buffs
+            .get(&b)
+            .map(|l| {
+                l.iter()
+                    .enumerate()
+                    .filter(|(_, s)| {
+                        context.species.get(&s.key) == u32::try_from(species).ok().as_ref()
+                            && context.masters.contains_key(&s.key)
+                    })
+                    .map(|(i, s)| (i, copy(s)))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        Trigger::Species(_) | Trigger::SpeciesList(_) => {
+            let wanted: Vec<u32> = match def.trigger {
+                Trigger::Species(id) => u32::try_from(id).into_iter().collect(),
+                Trigger::SpeciesList(ids) => {
+                    ids.iter().filter_map(|&i| u32::try_from(i).ok()).collect()
+                }
+                _ => Vec::new(),
+            };
+            // the minions in the order of their first appearance, then their spawns
+            let mut first: HashMap<u64, i64> = HashMap::new();
+            for &(agent, time) in &context.spawns {
+                if context.masters.contains_key(&agent)
+                    && context
+                        .species
+                        .get(&agent)
+                        .is_some_and(|s| wanted.contains(s))
+                {
+                    first
+                        .entry(agent)
+                        .and_modify(|t| *t = (*t).min(time))
+                        .or_insert(time);
+                }
+            }
+            let mut records: Vec<(i64, i64, i64)> = context
+                .spawns
+                .iter()
+                .filter(|(agent, _)| first.contains_key(agent))
+                .map(|&(agent, time)| (first[&agent], time, i64::try_from(agent).unwrap_or(0)))
+                .collect();
+            records.sort_by_key(|r| (r.0, r.2, r.1));
+            records
+                .into_iter()
+                .enumerate()
+                .map(|(i, (_, time, agent))| {
+                    (
+                        i,
+                        Source {
+                            time,
+                            key: u64::try_from(agent).unwrap_or(0),
+                            src: u64::try_from(agent).unwrap_or(0),
+                            around: None,
+                            position: [0.0; 3],
+                        },
+                    )
+                })
+                .collect()
+        }
         Trigger::Effect(guid) => context
             .effects
             .get(&guid)
@@ -303,6 +376,7 @@ pub(crate) fn compute(
     ctx: &LogContext<'_>,
     players: &[Player],
     effects: &[Effect],
+    species: &HashMap<u64, u32>,
 ) -> InstantCasts {
     let kept = ctx.kept;
     let has_effects = !effects.is_empty();
@@ -321,6 +395,16 @@ pub(crate) fn compute(
         if supported(def) && !rewritten {
             ported.push(def);
         } else {
+            unknown.insert(def.skill);
+        }
+    }
+    // the finders of the extensions (healing, barrier) are switched by data this module does not
+    // read: the skills they cast are not known
+    for def in active_finders(players, ctx.gw2_build, kept.version.build, false) {
+        if matches!(
+            def.kind,
+            FinderKind::EXTBarrierCastFinder | FinderKind::EXTHealingCastFinder
+        ) {
             unknown.insert(def.skill);
         }
     }
@@ -344,13 +428,20 @@ pub(crate) fn compute(
             .map(|p| (p.address, p.profession.as_str()))
             .collect(),
         masters: &kept.minions,
+        species,
+        spawns: kept
+            .events
+            .iter()
+            .filter(|e| e.state_change == sc::SPAWN && e.src_agent != 0)
+            .map(|e| (redirect(e.src_agent), e.time - ctx.time_offset))
+            .collect(),
         effects: effect_map,
     };
     // records by what the finders look at
     let wanted_buffs: HashSet<i64> = ported
         .iter()
         .filter_map(|d| match d.trigger {
-            Trigger::Buff(b) => Some(b),
+            Trigger::Buff(b) | Trigger::BuffOfSpecies(b, _) => Some(b),
             _ => None,
         })
         .collect();

@@ -532,6 +532,11 @@ pub fn analyze_damage(
         &ctx,
         &mechanic_players,
         &crate::mechanics::effect_records(&kept),
+        &evtc
+            .agents()
+            .iter()
+            .map(|a| (a.address(), a.profession()))
+            .collect(),
     );
     Ok(DamageAnalysis {
         duration: timing.duration,
