@@ -7,7 +7,7 @@ Stand 2026-11-30, Branch `phase1-ingest`. Crates: `rust/ei-data`, `rust/ei-api`.
 | 4.1 | IDs/GUIDs nach Rust-Konstanten | **erledigt**: `tools/gen/Gen-Ids.ps1` |
 | 4.2 | Buffs | **erledigt**: C#-Dump per Reflection, `tools/gen/Gen-Buffs.ps1` |
 | 4.3 | Mechaniken | **erledigt in Phase 7**: `docs/phase7/mechanics.tsv` mit `tools/gen/Gen-Mechanics.ps1`, die Bedingungen sind als Rust-Code portiert (`docs/phase7/MECHANICS.md`) |
-| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | Tabellen erledigt (`tools/gen/Gen-Rules.ps1`); Auswertung der Modifikatoren für Buffs auf Spieler und Gegner portiert (99,2 % identisch), Instant-Cast-Finder und die Delegaten nicht, siehe unten |
+| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | Tabellen erledigt (`tools/gen/Gen-Rules.ps1`); Auswertung der Modifikatoren für Buffs auf Spieler und Gegner portiert (99,2 % identisch), Instant-Cast-Finder zu einem Drittel (211 von 663), die Delegaten nicht, siehe unten |
 | 4.5 | API-Daten als `rkyv` | **erledigt und gemessen**: Crate `ei-api`, siehe unten |
 | 4.6 | CI-Drift-Pruefung | **Job geschrieben, auf GitHub noch nie gelaufen**: `.github/workflows/data-drift.yml` |
 
@@ -69,6 +69,18 @@ Der erste Stand hatte 214 und 196 Abweichungen. Gefunden wurden drei Ursachen im
 - Ein leerer Graph (Gegner ohne Boons) ist nicht "voll".
 
 Rest: 40 der 45 Abweichungen liegen in Logs mit zusammengeführten Zielen (Deimos, Xera, McLeod, Spukende Statue), wo das Gegnerziel in C# ein anderer Agent ist als im Core (bekannter Punkt der Zielliste, Buffs auf Gegner sind dort nicht verglichen). Zwei Einträge (Ankka, Spieler Traia Seelendieb: Verderbnis, Buff 62653) berechnet der Core, das Referenz-JSON hat sie nicht; Ursache nicht gefunden. Die zwei Boon-Graphen mit Unterschied (10 ms und 2 ms) sind die bekannten Fälle der Heilungs-Logik. Die Behandlung gleicher Zeitpunkte ist gesichert: Wählt man bei einem Treffer genau auf einer Segmentgrenze stets das frühere oder das spätere Segment, steigen die Abweichungen auf über 2.900.
+
+**Instant-Cast-Finder (Stand 2026-11-30, `rust/ei-core/src/instant_casts.rs`):** portiert sind `BuffGainCastFinder` (nur mit dem Standardprüfer gegen Anfangs-Buffs), `DamageCastFinder` und `EffectCastFinder` ohne weitere Prüfer, ohne Minions, ohne Waffentausch-Korrektur. Das sind 211 der 663 Finder. Aktiv sind die allgemeinen Finder, die der Grundberufe und die der Spezialisierungen der Spieler des Logs; sie gelten für alle Gruppen (Aufrufer) des Logs, verglichen werden die Spieler. Die Abklingzeit rechnet je Aufrufer in Datensatzreihenfolge, die Zeit ist Ereigniszeit plus Versatz.
+
+Messung (`ei-parity ... --damage`): Die Würfe der Länge 0 in `rotation` des C#-JSON (nur im Kampf, also Zeit von 0 bis zur Dauer) gegen die Casts des Cores, nur für Skills, bei denen **jeder** aktive Finder portiert ist (sonst fehlen Casts anderer Finder desselben Skills).
+
+| Umfang | verglichen (Spieler x Skill) | Abweichungen |
+| --- | ---: | ---: |
+| Instant-Casts der portierten Finder | 1.882 | 4 |
+
+Die vier Abweichungen sind Reihenfolge und Abklingzeit bei Ereignissen im selben Moment (ein Cast mehr oder weniger bei Gear-Skill 9292 und Skill 6154, einmal 1 ms). Ausgenommen sind Weaver: C# schreibt deren Attunement-Buffs in den Kampfdaten um (`TransformWeaverAttunements`); die Finder der Weaver-Liste und die Elementalisten-Finder für die Attunement-Buffs 5575, 5580, 5585 und 5586 gelten im Core dann als nicht portiert. Vor der Einschränkung auf den Kampf und auf vollständig portierte Skills lag die Abweichung bei 333 von 2.183.
+
+Nicht portiert: die übrigen 450 Finder (Prüfer wie Spezialisierung, Dauer, zweite Effekte; Minion-, Marker-, Geschoss-, Heilungs-Finder; Waffentausch-Zeit; Ingenieur-Kits), die von Hand geschriebenen Cast-Berechnungen in `EICastParse` (Effekt-/Buff-Casts einzelner Spezialisierungen) und die Finder der Encounter-Logik. Die Animationszauber selbst (Aktivierungs-Datensätze) fehlen im Core, deshalb gibt es keine vollständige Rotation.
 
 Grenzen: Gain-Berechner haben nur die Parameter, die als primitive Felder stehen (`ExpectedStacks`, `Cap`, `ConstantGain`). Die 7 Ingenieur-Kit-Finder haben keinen Datensatz in der Tabelle, ihre Zustandsmaschine ist Code. `Available` und `Keep` (nach Build, Modus und Log) sind Laufzeitlogik und noch nicht portiert.
 
