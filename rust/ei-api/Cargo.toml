@@ -1,0 +1,25 @@
+[package]
+name = "ei-api"
+description = "The GW2 API skill and trait lists of the C# parser, packed at build time (rkyv)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+build = "build.rs"
+
+[dependencies]
+rkyv = "0.8.18"
+
+[build-dependencies]
+rkyv = "0.8.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"
+
+[lints]
+workspace = true
