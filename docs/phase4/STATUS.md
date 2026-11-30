@@ -7,7 +7,7 @@ Stand 2026-11-30, Branch `phase1-ingest`. Crates: `rust/ei-data`, `rust/ei-api`.
 | 4.1 | IDs/GUIDs nach Rust-Konstanten | **erledigt**: `tools/gen/Gen-Ids.ps1` |
 | 4.2 | Buffs | **erledigt**: C#-Dump per Reflection, `tools/gen/Gen-Buffs.ps1` |
 | 4.3 | Mechaniken | **erledigt in Phase 7**: `docs/phase7/mechanics.tsv` mit `tools/gen/Gen-Mechanics.ps1`, die Bedingungen sind als Rust-Code portiert (`docs/phase7/MECHANICS.md`) |
-| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | **deklarativer Teil erledigt**: `tools/gen/Gen-Rules.ps1`; die Delegaten sind nicht extrahiert, siehe unten |
+| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | Tabellen erledigt (`tools/gen/Gen-Rules.ps1`); Auswertung der Modifikatoren für Buffs auf Spieler und Gegner portiert (96 % identisch), Instant-Cast-Finder und die Delegaten nicht, siehe unten |
 | 4.5 | API-Daten als `rkyv` | **erledigt und gemessen**: Crate `ei-api`, siehe unten |
 | 4.6 | CI-Drift-Pruefung | **Job geschrieben, auf GitHub noch nie gelaufen**: `.github/workflows/data-drift.yml` |
 
@@ -52,7 +52,16 @@ Extrahiert sind Name, ID, Quelle, Schadensart, Gewinn je Stapel samt Berechnungs
 | Schadensmodifikatoren | 987 | 745 | 242 (Schadensprüfer, Früh-Ausstieg oder Gewinn-Anpasser) |
 | Instant-Cast-Finder | 663 | 114 | 549 (Prüfer oder Aktivierungsbedingung) |
 
-Die Auswertung selbst (Buff-Verlauf am Schadensereignis, Prüfer) ist **nicht portiert**; der Core berechnet weder `damageModifiers` noch die zusätzlichen Zauber der Finder. Das ist der nächste Schritt nach dieser Extraktion.
+**Auswertung (Stand 2026-11-30, `rust/ei-core/src/damage_mods.rs`):** portiert sind die ausgehenden Modifikatoren der Arten `BuffOnActor` und `BuffOnFoe` des Spielers selbst (ohne Minions), deren Regeln vollständig in der Tabelle stehen (kein Schadensprüfer, kein Früh-Ausstieg, kein Gewinn-Anpasser, keine `FromDst`/`FromSrc`-Sonderformen). Der Stapelwert kommt wie in `BuffGraph.GetBuffStatus` aus der Segmentsuche mit geschlossenen Segmenten; die abgeleiteten Graphen "Anzahl Boons" (-3) und "Anzahl Zustände" (-4) werden aus den simulierten Buffs gebildet (`MergePresenceInto`). Alle übrigen Einträge (Zähler, Verbraucher, Prüfer, Minions, Absorbiert) sind nicht berechnet und im Ergebnis als `unsupported` vermerkt. Eingehende Modifikatoren fehlen, ebenso Phasen außer dem ganzen Kampf.
+
+Messung (`ei-parity ... --damage`, 103 Logs, Vergleich mit `damageModifiers` und `damageModifiersTarget` der ersten Phase; Treffer, Gesamttreffer, Gewinn auf 0,0015 und Gesamtschaden):
+
+| Umfang | verglichen | Abweichungen |
+| --- | ---: | ---: |
+| Spieler, alle Gegner | 5.737 | 214 |
+| Spieler je Ziel | 16.346 | 196 |
+
+Die Abweichungen sind fast alle klein (Gewinn um etwa 0,1 bis 1 %, Trefferzahl meist gleich): etwa die Hälfte betrifft Modifikatoren auf den abgeleiteten Boon- und Zustandsgraphen, die andere Hälfte Modifikatoren auf Buffs der Gegner (Verwundbarkeit, Buff 738), deren Stapel der Core nur mit dem Spieler-Simulator rechnet und die bisher nicht gegen C# geprüft sind (das Referenz-JSON enthält für Gegner keine Verläufe). Die Ursache ist nicht gefunden. Gesichert ist nur, dass die Behandlung gleicher Zeitpunkte stimmt: Wählt man bei einem Treffer genau auf einer Segmentgrenze stets das frühere oder das spätere Segment, steigen die Abweichungen auf über 2.900.
 
 Grenzen: Gain-Berechner haben nur die Parameter, die als primitive Felder stehen (`ExpectedStacks`, `Cap`, `ConstantGain`). Die 7 Ingenieur-Kit-Finder haben keinen Datensatz in der Tabelle, ihre Zustandsmaschine ist Code. `Available` und `Keep` (nach Build, Modus und Log) sind Laufzeitlogik und noch nicht portiert.
 
