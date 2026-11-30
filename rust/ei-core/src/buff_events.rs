@@ -61,6 +61,9 @@ pub struct BuffResult {
     pub buff: &'static BuffDef,
     /// Time segments of the buff, see [`ei_buffs::SimItem`].
     pub items: Vec<SimItem>,
+    /// Position in the log of the first record of the buff on the agent: the order in which the
+    /// C# parser lists the tracked buffs of the agent.
+    pub first_seq: usize,
 }
 
 impl BuffResult {
@@ -550,6 +553,12 @@ pub fn simulate_agent(
         results.push(BuffResult {
             buff: def,
             items: sim.generation,
+            first_seq: list
+                .iter()
+                .map(|p| p.seq)
+                .filter(|&q| q > 0)
+                .min()
+                .unwrap_or(0),
         });
     }
     Ok(results)
@@ -748,6 +757,7 @@ mod tests {
         BuffResult {
             buff: &BUFFS[0],
             items,
+            first_seq: 0,
         }
     }
 

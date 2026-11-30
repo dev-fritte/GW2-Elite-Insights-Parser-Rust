@@ -746,6 +746,7 @@ fn reference_mods(list: &Value) -> BTreeMap<i64, (i64, i64, f64, i64)> {
 }
 
 /// Compares the outgoing damage modifiers of the players (whole fight, all foes and each target).
+#[allow(clippy::too_many_lines)]
 fn compare_mods(
     analysis: &ei_core::pipeline::DamageAnalysis,
     reference: &Value,
@@ -765,6 +766,39 @@ fn compare_mods(
         }) else {
             continue;
         };
+        for (name, mine, key) in [
+            ("boon graph", &ours.mods.boons, "boonsStates"),
+            ("condition graph", &ours.mods.conditions, "conditionsStates"),
+        ] {
+            let expected: Vec<(i64, i64)> = theirs
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|p| Some((p.get(0)?.as_i64()?, p.get(1)?.as_i64()?)))
+                .collect();
+            let ours_pairs: Vec<(i64, i64)> = to_changes(mine);
+            let s = stats.entry(name).or_default();
+            s.compared += 1;
+            if expected != ours_pairs {
+                s.mismatches += 1;
+                let at = expected
+                    .iter()
+                    .zip(&ours_pairs)
+                    .position(|(a, b)| a != b)
+                    .unwrap_or(expected.len().min(ours_pairs.len()));
+                if s.examples.len() < 5000 {
+                    s.examples.push(format!(
+                        "{label} {}: first difference at {at}: core {:?} reference {:?} ({} against {} changes)",
+                        ours.player.character,
+                        ours_pairs.get(at),
+                        expected.get(at),
+                        ours_pairs.len(),
+                        expected.len()
+                    ));
+                }
+            }
+        }
         let mut scopes: Vec<(
             &'static str,
             &[ei_core::damage_mods::ModStat],
@@ -835,4 +869,12 @@ fn compare_mods(
             }
         }
     }
+}
+
+/// The graph as the JSON has it: one entry per segment (also the empty first one).
+fn to_changes(graph: &[ei_core::damage_mods::Seg]) -> Vec<(i64, i64)> {
+    graph
+        .iter()
+        .map(|&(start, _, value)| (start, i64::from(value)))
+        .collect()
 }

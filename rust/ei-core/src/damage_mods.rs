@@ -21,33 +21,101 @@ use crate::buff_events::LogContext;
 use crate::offense::classify;
 use crate::players::Player;
 
-/// The stack count graphs of one agent: buff id to the value changes `(time, stacks)` over the log.
-pub type BuffStates = HashMap<i64, Vec<(i64, u32)>>;
+/// A segment of a buff graph: start, end (both included) and the stack count.
+pub type Seg = (i64, i64, u32);
 
-/// `BuffGraph.MergePresenceInto`: the number of the graphs that are above zero, as value changes.
-/// No graph gives an empty graph (the `NumberOfBoons` graph of an agent without boons).
-#[must_use]
-pub fn presence_graph(graphs: &[&[(i64, u32)]]) -> Vec<(i64, u32)> {
-    let mut times: Vec<i64> = graphs.iter().flat_map(|g| g.iter().map(|s| s.0)).collect();
-    times.sort_unstable();
-    times.dedup();
-    let mut out: Vec<(i64, u32)> = Vec::new();
-    for t in times {
-        let count = graphs
-            .iter()
-            .filter(|g| {
-                g.iter()
-                    .take_while(|s| s.0 <= t)
-                    .last()
-                    .is_some_and(|s| s.1 > 0)
-            })
-            .count();
-        let count = u32::try_from(count).unwrap_or(u32::MAX);
-        if out.last().is_none_or(|l| l.1 != count) {
-            out.push((t, count));
+/// The stack count graphs of one agent: buff id to its segments over the log.
+pub type BuffStates = HashMap<i64, Vec<Seg>>;
+
+/// `StateGraph.FuseSegments`: drops segments that end before they start and fuses consecutive
+/// segments of the same value; empty ones are skipped (except the first).
+fn fuse(segments: &mut Vec<Seg>) {
+    segments.retain(|s| s.0 <= s.1);
+    if segments.is_empty() {
+        return;
+    }
+    let mut last = segments[0];
+    let mut last_index = 0;
+    for i in 1..segments.len() {
+        let current = segments[i];
+        if current.0 >= current.1 {
+            continue;
+        }
+        if current.2 == last.2 {
+            last.1 = current.1;
+            segments[last_index] = last;
+        } else {
+            segments[last_index] = last;
+            last = current;
+            last_index += 1;
         }
     }
-    out
+    segments[last_index] = last;
+    segments.truncate(last_index + 1);
+}
+
+/// The graph of a buff like `GetBuffGraphs` builds it from the simulation: gaps and the ends of
+/// the log are zero segments (also empty ones), then `FuseSegments`.
+#[must_use]
+pub fn build_graph(items: &[Seg], log_start: i64, log_end: i64) -> Vec<Seg> {
+    let mut graph: Vec<Seg> = Vec::with_capacity(items.len() + 2);
+    for &item in items {
+        match graph.last() {
+            None => graph.push((log_start, item.0, 0)),
+            Some(last) if last.1 != item.0 => graph.push((last.1, item.0, 0)),
+            Some(_) => {}
+        }
+        graph.push(item);
+    }
+    match graph.last() {
+        Some(last) => graph.push((last.1, log_end, 0)),
+        None => graph.push((log_start, log_end, 0)),
+    }
+    fuse(&mut graph);
+    graph
+}
+
+/// `BuffGraph.MergePresenceInto`: adds one to the chart where `from` is above zero. An empty
+/// chart is the `NumberOfBoons` graph of an agent that has no boon yet.
+pub fn merge_presence(chart: &mut Vec<Seg>, from: &[Seg]) {
+    if chart.is_empty() {
+        *chart = from
+            .iter()
+            .map(|s| (s.0, s.1, u32::from(s.2 > 0)))
+            .collect();
+    } else {
+        let mut list = std::mem::take(chart);
+        let mut node = Some(0_usize);
+        for seg in from {
+            let (mut start, end) = (seg.0, seg.1);
+            let presence = u32::from(seg.2 > 0);
+            if presence == 0 {
+                continue;
+            }
+            while let Some(n) = node {
+                let (current_start, current_end, value) = list[n];
+                if current_start > end {
+                    break;
+                }
+                if current_end < start {
+                    node = (n + 1 < list.len()).then_some(n + 1);
+                    continue;
+                }
+                list[n].1 = start;
+                if end <= current_end {
+                    list.insert(n + 1, (start, end, value + presence));
+                    list.insert(n + 2, (end, current_end, value));
+                    node = Some(n + 2);
+                    break;
+                }
+                list.insert(n + 1, (start, current_end, value + presence));
+                start = current_end;
+                node = (n + 2 < list.len()).then_some(n + 2);
+            }
+        }
+        *chart = list;
+    }
+    fuse(chart);
 }
 
 /// The statistics of one modifier (`DamageModifierStat`).
@@ -78,6 +146,10 @@ pub struct PlayerMods {
     pub unsupported: HashSet<usize>,
     /// Ids of the modifiers that were computed, also those without any effect on a hit.
     pub computed: HashSet<i32>,
+    /// The `NumberOfBoons` graph of the player as value changes.
+    pub boons: Vec<Seg>,
+    /// The `NumberOfConditions` graph of the player as value changes.
+    pub conditions: Vec<Seg>,
 }
 
 /// The sources whose modifiers a player of the specialisation gets (`SpecToSources`).
@@ -207,68 +279,53 @@ struct Hit {
     has_hit: bool,
 }
 
-/// `Segment.BinarySearchSegments` plus `ContainsPoint` over the graph `(start, value)` segments
-/// that end where the next one starts (the last one at `end`).
-fn status_value(states: &[(i64, u32)], end: i64, time: i64) -> u32 {
-    fn segment(states: &[(i64, u32)], end: i64, i: usize) -> (i64, i64) {
-        (states[i].0, states.get(i + 1).map_or(end, |n| n.0))
+/// `Segment.BinarySearchSegments`: the index the C# search ends at (it is not the first segment
+/// that contains the time: at the shared end of two segments the path of the search decides).
+fn search(segments: &[Seg], time: i64, min: i64, max: i64) -> i64 {
+    let last = i64::try_from(segments.len() - 1).unwrap_or(0);
+    let at = |i: i64| segments[usize::try_from(i.clamp(0, last)).unwrap_or(0)];
+    if at(min).0 > time {
+        return min;
+    }
+    if at(max).0 < time {
+        return max;
+    }
+    if min > max {
+        return min;
     }
     // `(min + max) / 2` as in C#, which truncates towards zero
     #[allow(clippy::manual_midpoint)]
-    fn search(states: &[(i64, u32)], end: i64, time: i64, min: i64, max: i64) -> i64 {
-        // indices are signed because the C# search recurses to `mid - 1`
-        let (lo, hi) = (min.max(0), max);
-        if states.is_empty() {
-            return -1;
-        }
-        let min_start = segment(states, end, usize::try_from(lo).unwrap_or(0)).0;
-        if min_start > time {
-            return min;
-        }
-        let max_index = usize::try_from(hi.max(0))
-            .unwrap_or(0)
-            .min(states.len() - 1);
-        if segment(states, end, max_index).0 < time {
-            return hi;
-        }
-        if min > max {
-            return min;
-        }
-        let mid = (min + max) / 2;
-        let (s, e) = segment(states, end, usize::try_from(mid).unwrap_or(0));
-        if s <= time && time <= e {
-            mid
-        } else if time < s {
-            search(states, end, time, min, mid - 1)
-        } else {
-            search(states, end, time, mid + 1, max)
-        }
+    let mid = (min + max) / 2;
+    let (start, end, _) = at(mid);
+    if start <= time && time <= end {
+        mid
+    } else if time < start {
+        search(segments, time, min, mid - 1)
+    } else {
+        search(segments, time, mid + 1, max)
     }
-    if states.is_empty() {
+}
+
+/// `BuffGraph.GetBuffStatus`: the value at the time, 0 outside of the graph.
+fn status_value(segments: &[Seg], time: i64) -> u32 {
+    if segments.is_empty() {
         return 0;
     }
     let found = search(
-        states,
-        end,
+        segments,
         time,
         0,
-        i64::try_from(states.len() - 1).unwrap_or(0),
+        i64::try_from(segments.len() - 1).unwrap_or(0),
     );
-    let Ok(i) = usize::try_from(found) else {
-        return 0;
-    };
-    if i < states.len() {
-        let (s, e) = segment(states, end, i);
-        if s <= time && time <= e {
-            return states[i].1;
-        }
+    match usize::try_from(found).ok().and_then(|i| segments.get(i)) {
+        Some(&(start, end, value)) if start <= time && time <= end => value,
+        _ => 0,
     }
-    0
 }
 
 /// The stack count the tracker of the modifier sees (`BuffsTrackerSingle` / `BuffsTrackerMulti`).
-fn tracker_stack(buffs: &[i64], multi: bool, graphs: &BuffStates, end: i64, time: i64) -> i32 {
-    let value = |id: &i64| graphs.get(id).map_or(0, |g| status_value(g, end, time));
+fn tracker_stack(buffs: &[i64], multi: bool, graphs: &BuffStates, time: i64) -> i32 {
+    let value = |id: &i64| graphs.get(id).map_or(0, |g| status_value(g, time));
     if multi {
         i32::try_from(buffs.iter().filter(|b| value(b) > 0).count()).unwrap_or(i32::MAX)
     } else {
@@ -280,7 +337,7 @@ fn tracker_stack(buffs: &[i64], multi: bool, graphs: &BuffStates, end: i64, time
 fn tracker_empty(buffs: &[i64], graphs: &BuffStates) -> bool {
     buffs
         .iter()
-        .all(|b| graphs.get(b).is_none_or(|g| g.iter().all(|s| s.1 == 0)))
+        .all(|b| graphs.get(b).is_none_or(|g| g.iter().all(|s| s.2 == 0)))
 }
 
 /// `BuffGraph.IsFull` for all buffs: a value above zero at all times.
@@ -288,7 +345,7 @@ fn tracker_full(buffs: &[i64], graphs: &BuffStates) -> bool {
     buffs.iter().all(|b| {
         graphs
             .get(b)
-            .is_some_and(|g| !g.is_empty() && g.iter().all(|s| s.1 > 0))
+            .is_some_and(|g| !g.is_empty() && g.iter().all(|s| s.2 > 0))
     })
 }
 
@@ -412,8 +469,9 @@ pub fn outgoing(
         kept_records.version.build,
     );
     let own = graphs(player.address);
-    let end = ctx.log_end;
     let mut result = PlayerMods {
+        boons: own.get(&-3).cloned().unwrap_or_default(),
+        conditions: own.get(&-4).cloned().unwrap_or_default(),
         per_target: vec![Vec::new(); targets.len()],
         ..PlayerMods::default()
     };
@@ -464,14 +522,14 @@ pub fn outgoing(
                     continue;
                 }
                 if !def.source_buffs.is_empty() {
-                    let present = tracker_stack(def.source_buffs, true, &own, end, hit.time) > 0;
+                    let present = tracker_stack(def.source_buffs, true, &own, hit.time) > 0;
                     if present == def.source_absence {
                         continue;
                     }
                 }
-                tracker_stack(def.buffs, def.multi, &foe, end, hit.time)
+                tracker_stack(def.buffs, def.multi, &foe, hit.time)
             } else {
-                tracker_stack(def.buffs, def.multi, &own, end, hit.time)
+                tracker_stack(def.buffs, def.multi, &own, hit.time)
             };
             let gain = compute_gain(def, stack);
             if gain != 0.0 {
@@ -528,23 +586,30 @@ mod tests {
     #[test]
     fn the_buff_graph_is_read_like_the_segment_search() {
         // 0..100: 0 stacks, 100..200: 3 stacks, 200..300: 0
-        let states = [(0, 0), (100, 3), (200, 0)];
-        assert_eq!(status_value(&states, 300, 50), 0);
-        assert_eq!(status_value(&states, 300, 150), 3);
-        assert_eq!(status_value(&states, 300, 250), 0);
-        assert_eq!(status_value(&states, 300, -5), 0);
-        assert_eq!(status_value(&[], 300, 5), 0);
+        let graph = [(0, 100, 0), (100, 200, 3), (200, 300, 0)];
+        assert_eq!(status_value(&graph, 50), 0);
+        assert_eq!(status_value(&graph, 150), 3);
+        assert_eq!(status_value(&graph, 250), 0);
+        assert_eq!(status_value(&graph, -5), 0);
+        assert_eq!(status_value(&[], 5), 0);
+    }
+
+    #[test]
+    fn graphs_keep_the_empty_first_segment() {
+        // a buff that is there from the start: the zero segment before it has no length
+        let graph = build_graph(&[(0, 50, 2)], 0, 100);
+        assert_eq!(graph, vec![(0, 0, 0), (0, 50, 2), (50, 100, 0)]);
     }
 
     #[test]
     fn presence_counts_the_graphs_above_zero() {
-        let a = [(0, 0), (10, 2), (20, 0)];
-        let b = [(0, 1), (15, 0)];
-        assert_eq!(
-            presence_graph(&[&a, &b]),
-            vec![(0, 1), (10, 2), (15, 1), (20, 0)]
-        );
-        assert!(presence_graph(&[]).is_empty());
+        let a = build_graph(&[(10, 20, 2)], 0, 30);
+        let b = build_graph(&[(0, 15, 1)], 0, 30);
+        let mut chart = Vec::new();
+        merge_presence(&mut chart, &a);
+        merge_presence(&mut chart, &b);
+        let at = |t| status_value(&chart, t);
+        assert_eq!((at(5), at(12), at(17), at(25)), (1, 2, 1, 0));
     }
 
     #[test]

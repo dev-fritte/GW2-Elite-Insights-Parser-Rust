@@ -424,24 +424,32 @@ pub fn analyze_damage(
                         elementalist_kind,
                     );
                 let mut states = crate::damage_mods::BuffStates::new();
-                let (mut boons, mut conditions) = (Vec::new(), Vec::new());
-                for b in crate::buff_events::simulate_agent(&ctx, address, kind).unwrap_or_default()
-                {
-                    let graph = b.states(ctx.log_start, ctx.log_end);
+                let mut boons: Vec<crate::damage_mods::Seg> = Vec::new();
+                let mut conditions: Vec<crate::damage_mods::Seg> = Vec::new();
+                let mut results =
+                    crate::buff_events::simulate_agent(&ctx, address, kind).unwrap_or_default();
+                results.sort_by_key(|b| b.first_seq);
+                for b in results {
+                    let items: Vec<crate::damage_mods::Seg> = b
+                        .items
+                        .iter()
+                        .map(|i| (i.start, i.end, i.active_stacks))
+                        .collect();
+                    let graph = crate::damage_mods::build_graph(&items, ctx.log_start, ctx.log_end);
                     match b.buff.classification {
-                        ei_data::buffs::Classification::Boon => boons.push(b.buff.id),
-                        ei_data::buffs::Classification::Condition => conditions.push(b.buff.id),
+                        ei_data::buffs::Classification::Boon => {
+                            crate::damage_mods::merge_presence(&mut boons, &graph);
+                        }
+                        ei_data::buffs::Classification::Condition => {
+                            crate::damage_mods::merge_presence(&mut conditions, &graph);
+                        }
                         _ => {}
                     }
                     states.insert(b.buff.id, graph);
                 }
                 // `NumberOfBoons` and `NumberOfConditions`
-                for (id, list) in [(-3, boons), (-4, conditions)] {
-                    let graphs: Vec<&[(i64, u32)]> =
-                        list.iter().map(|b| states[b].as_slice()).collect();
-                    let merged = crate::damage_mods::presence_graph(&graphs);
-                    states.insert(id, merged);
-                }
+                states.insert(-3, boons);
+                states.insert(-4, conditions);
                 std::rc::Rc::new(states)
             })
             .clone()
