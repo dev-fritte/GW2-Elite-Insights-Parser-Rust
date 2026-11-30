@@ -68,5 +68,6 @@ internal static class DataDump
         }
         File.WriteAllText(Path.Combine(dir, "buffs.tsv"), sb.ToString(), new UTF8Encoding(false));
         Console.WriteLine($"buffs.tsv {rows} rows");
+        RuleDump.Run(dir);
     }
 }
