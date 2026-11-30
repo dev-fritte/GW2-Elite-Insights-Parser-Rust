@@ -163,6 +163,10 @@ pub struct InstantCastDef {
     pub enable: u8,
     /// Number of checkers (delegates) on the record.
     pub checkers: u8,
+    /// The caster is the master of the agent the record belongs to (`WithMinions`).
+    pub minions: bool,
+    /// Species the caster is redirected to if it has no name (`UsingAgentRedirectionIfUnknown`), 0 if none.
+    pub species_redirect: i32,
     pub trigger: Trigger,
 }
 
@@ -199,7 +203,7 @@ foreach ($r in $rows) {
     }
     $swap = if ($r.Swap) { $r.Swap } else { 'None' }
     $na = if ($r.NotAccurate -eq '1') { 'true' } else { 'false' }
-    [void]$sb.Append("    InstantCastDef { list: $(Rust-Str $r.List), kind: FinderKind::$($r.Kind), skill: $($r.Skill), origin: CastOrigin::$($r.Origin), icd: $($r.Icd), time_offset: $($r.TimeOffset), not_accurate: $na, swap: WeaponSwap::$swap, min_build: $(U64 $r.MinBuild), max_build: $(U64 $r.MaxBuild), min_evtc_build: $(I32 $r.MinEvtcBuild), max_evtc_build: $(I32 $r.MaxEvtcBuild), enable: $($r.Enable), checkers: $($r.Checkers), trigger: $trigger },`n")
+    [void]$sb.Append("    InstantCastDef { list: $(Rust-Str $r.List), kind: FinderKind::$($r.Kind), skill: $($r.Skill), origin: CastOrigin::$($r.Origin), icd: $($r.Icd), time_offset: $($r.TimeOffset), not_accurate: $na, swap: WeaponSwap::$swap, min_build: $(U64 $r.MinBuild), max_build: $(U64 $r.MaxBuild), min_evtc_build: $(I32 $r.MinEvtcBuild), max_evtc_build: $(I32 $r.MaxEvtcBuild), enable: $($r.Enable), checkers: $($r.Checkers), minions: $(if ($r.Flags -match 'Minions') { 'true' } else { 'false' }), species_redirect: $(if ($r.Flags -match 'Redirect=(d+)') { $Matches[1] } else { '0' }), trigger: $trigger },`n")
 }
 [void]$sb.Append("];`n")
 Write-File (Join-Path $Out 'instant_casts.rs') $sb

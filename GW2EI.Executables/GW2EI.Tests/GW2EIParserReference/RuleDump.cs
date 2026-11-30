@@ -125,7 +125,7 @@ internal static class RuleDump
     {
         var sb = new StringBuilder();
         Row(sb, "List", "Kind", "Skill", "Origin", "Icd", "TimeOffset", "NotAccurate", "Swap", "MinBuild", "MaxBuild", "MinEvtcBuild", "MaxEvtcBuild",
-            "Enable", "Checkers", "Source");
+            "Enable", "Checkers", "Source", "Flags");
         int rows = 0;
         var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
         foreach (var (owner, items) in Lists("InstantCastFinder"))
@@ -136,11 +136,15 @@ internal static class RuleDump
                 // the id of the record the finder looks for (buff, damage skill, effect, marker, minion, missile)
                 string source = string.Join('|', new[] { "BuffID", "_damageSkillID", "_effectGUID", "_markerGUID", "MinionSkillID", "SpeciesID", "SpeciesIDs", "_missileSkillID" }
                     .Select(n => Get(f, n) is { } v ? n.TrimStart('_') + "=" + Str(v) : null).Where(s => s != null));
+                var finderFlags = new List<string>();
+                if (Get(f, "Minions") is true) { finderFlags.Add("Minions"); }
+                if (Get(f, "Target") is true) { finderFlags.Add("Target"); }
+                if (Get(f, "_speciesID") is int species && species > 0) { finderFlags.Add("Redirect=" + species); }
                 string swap = Get(f, "BeforeWeaponSwap") is true ? "Before" : Get(f, "AfterWeaponSwap") is true ? "After" : "";
                 Row(sb, owner, f.GetType().Name, Str(Get(f, "SkillID")), Str(Get(f, "CastOrigin")), Str(Get(f, "ICD")), Str(Get(f, "TimeOffset")),
                     Str(Get(f, "NotAccurate")), swap,
                     Str(Get(f, "_minBuild")), Str(Get(f, "_maxBuild")), Str(Get(f, "_minEvtcBuild")), Str(Get(f, "_maxEvtcBuild")),
-                    Count(f, "_enableConditions"), Count(f, "_checkers"), source);
+                    Count(f, "_enableConditions"), Count(f, "_checkers"), source, string.Join("|", finderFlags));
                 rows++;
             }
         }
