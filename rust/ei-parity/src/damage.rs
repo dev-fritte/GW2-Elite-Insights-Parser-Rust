@@ -31,6 +31,7 @@ pub fn compare_log(
     let analysis = analyze_damage(data, api, timing).map_err(|e| e.to_string())?;
     let duration = analysis.duration;
     compare_mechanics(&analysis, reference, label, stats);
+    compare_mods(&analysis, reference, label, stats);
     let players = &analysis.players;
     let theirs_all = reference
         .get("players")
@@ -707,6 +708,130 @@ fn compare_mechanics(
                 s.examples.push(format!(
                     "{label} {name}: rust {ours:?} reference {expected:?}"
                 ));
+            }
+        }
+    }
+}
+
+/// One entry of `damageModifiers` (or one target of `damageModifiersTarget`): modifier id to the
+/// numbers of the first phase.
+fn reference_mods(list: &Value) -> BTreeMap<i64, (i64, i64, f64, i64)> {
+    let mut out = BTreeMap::new();
+    for entry in list.as_array().into_iter().flatten() {
+        let Some(id) = entry.get("id").and_then(Value::as_i64) else {
+            continue;
+        };
+        let Some(first) = entry
+            .get("damageModifiers")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+        else {
+            continue;
+        };
+        let int = |k: &str| first.get(k).and_then(Value::as_i64).unwrap_or(0);
+        out.insert(
+            id,
+            (
+                int("hitCount"),
+                int("totalHitCount"),
+                first
+                    .get("damageGain")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0),
+                int("totalDamage"),
+            ),
+        );
+    }
+    out
+}
+
+/// Compares the outgoing damage modifiers of the players (whole fight, all foes and each target).
+fn compare_mods(
+    analysis: &ei_core::pipeline::DamageAnalysis,
+    reference: &Value,
+    label: &str,
+    stats: &mut BTreeMap<&'static str, DamageStats>,
+) {
+    let theirs_all = reference
+        .get("players")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for ours in &analysis.players {
+        let Some(theirs) = theirs_all.iter().find(|p| {
+            p.get("account").and_then(Value::as_str).is_some_and(|a| {
+                a == ours.player.account || a.trim_start_matches(':') == ours.player.account
+            })
+        }) else {
+            continue;
+        };
+        let mut scopes: Vec<(
+            &'static str,
+            &[ei_core::damage_mods::ModStat],
+            BTreeMap<i64, _>,
+        )> = vec![(
+            "mods",
+            &ours.mods.all,
+            reference_mods(theirs.get("damageModifiers").unwrap_or(&Value::Null)),
+        )];
+        let per_target = theirs
+            .get("damageModifiersTarget")
+            .and_then(Value::as_array)
+            .filter(|t| t.len() == ours.mods.per_target.len());
+        if let Some(per_target) = per_target {
+            for (t, list) in per_target.iter().enumerate() {
+                scopes.push((
+                    "mods target",
+                    &ours.mods.per_target[t],
+                    reference_mods(list),
+                ));
+            }
+        }
+        for (name, mine, reference_stats) in scopes {
+            let note = format!("{label} {}", ours.player.character);
+            // every computed modifier against the reference
+            for stat in mine {
+                let s = stats.entry(name).or_default();
+                s.compared += 1;
+                let bad = match reference_stats.get(&i64::from(stat.id)) {
+                    None => Some("not in the reference".to_owned()),
+                    Some(&(hits, total_hits, gain, total)) => {
+                        if hits != stat.hits
+                            || total_hits != stat.total_hits
+                            || total != stat.total_damage
+                            || (gain - stat.gain).abs() > 0.0015
+                        {
+                            Some(format!(
+                                "core {}/{} gain {} of {}, reference {hits}/{total_hits} gain {gain} of {total}",
+                                stat.hits, stat.total_hits, stat.gain, stat.total_damage
+                            ))
+                        } else {
+                            None
+                        }
+                    }
+                };
+                if let Some(text) = bad {
+                    s.mismatches += 1;
+                    if s.examples.len() < 5000 {
+                        s.examples.push(format!(
+                            "{note}: {} ({}) {text}",
+                            stat.id,
+                            ei_data::damage_modifiers::DAMAGE_MODIFIERS[stat.index].name
+                        ));
+                    }
+                }
+            }
+            // modifiers the core computes but found no effect for, the reference has one
+            for id in reference_stats.keys() {
+                let known = i32::try_from(*id).is_ok_and(|i| ours.mods.computed.contains(&i));
+                if known && !mine.iter().any(|m| i64::from(m.id) == *id) {
+                    let s = stats.entry(name).or_default();
+                    s.compared += 1;
+                    s.mismatches += 1;
+                    if s.examples.len() < 5000 {
+                        s.examples.push(format!("{note}: {id} missing in the core"));
+                    }
+                }
             }
         }
     }

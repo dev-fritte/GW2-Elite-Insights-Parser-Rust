@@ -7,6 +7,7 @@ pub mod api;
 pub mod buff_events;
 pub mod csr;
 pub mod damage;
+pub mod damage_mods;
 pub mod encounter;
 pub mod graphs;
 pub mod keep;

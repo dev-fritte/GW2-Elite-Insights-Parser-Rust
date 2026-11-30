@@ -233,6 +233,8 @@ pub struct PlayerDamage {
     pub support: crate::offense::SupportStats,
     /// The damage graphs of the player and its minions.
     pub graphs: PlayerGraphs,
+    /// The outgoing damage modifiers (only the ported kinds, see [`crate::damage_mods`]).
+    pub mods: crate::damage_mods::PlayerMods,
 }
 
 /// Cumulative damage per second (see [`crate::graphs::damage_graph`]).
@@ -406,6 +408,48 @@ pub fn analyze_damage(
         },
     ));
     let mechanic_players = players.clone();
+    let state_cache: std::cell::RefCell<
+        std::collections::HashMap<u64, std::rc::Rc<crate::damage_mods::BuffStates>>,
+    > = std::cell::RefCell::default();
+    let buff_states = |address: u64| {
+        state_cache
+            .borrow_mut()
+            .entry(address)
+            .or_insert_with(|| {
+                let kind = mechanic_players
+                    .iter()
+                    .find(|p| p.address == address)
+                    .map_or(
+                        crate::buff_events::ElementalistKind::None,
+                        elementalist_kind,
+                    );
+                let mut states = crate::damage_mods::BuffStates::new();
+                let (mut boons, mut conditions) = (Vec::new(), Vec::new());
+                for b in crate::buff_events::simulate_agent(&ctx, address, kind).unwrap_or_default()
+                {
+                    let graph = b.states(ctx.log_start, ctx.log_end);
+                    match b.buff.classification {
+                        ei_data::buffs::Classification::Boon => boons.push(b.buff.id),
+                        ei_data::buffs::Classification::Condition => conditions.push(b.buff.id),
+                        _ => {}
+                    }
+                    states.insert(b.buff.id, graph);
+                }
+                // `NumberOfBoons` and `NumberOfConditions`
+                for (id, list) in [(-3, boons), (-4, conditions)] {
+                    let graphs: Vec<&[(i64, u32)]> =
+                        list.iter().map(|b| states[b].as_slice()).collect();
+                    let merged = crate::damage_mods::presence_graph(&graphs);
+                    states.insert(id, merged);
+                }
+                std::rc::Rc::new(states)
+            })
+            .clone()
+    };
+    let target_sets: Vec<std::collections::HashSet<u64>> = targets
+        .iter()
+        .map(|t| t.addresses.iter().copied().collect())
+        .collect();
     let mut out = Vec::with_capacity(players.len());
     for player in players {
         let dealt = crate::offense::dealt_events(&kept, player.address);
@@ -453,6 +497,15 @@ pub fn analyze_damage(
             timing.duration,
         )
         .map_err(|e| AnalysisError::Damage(e.to_string()))?;
+        let mods = crate::damage_mods::outgoing(
+            &ctx,
+            &player,
+            &dealt,
+            &negated,
+            &target_sets,
+            &buff_states,
+        )
+        .map_err(|e| AnalysisError::Damage(e.to_string()))?;
         out.push(PlayerDamage {
             player,
             totals,
@@ -462,6 +515,7 @@ pub fn analyze_damage(
             defense,
             support,
             graphs,
+            mods,
         });
     }
     Ok(DamageAnalysis {
