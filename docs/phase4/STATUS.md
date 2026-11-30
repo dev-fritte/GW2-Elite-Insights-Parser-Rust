@@ -7,7 +7,7 @@ Stand 2026-11-30, Branch `phase1-ingest`. Crates: `rust/ei-data`, `rust/ei-api`.
 | 4.1 | IDs/GUIDs nach Rust-Konstanten | **erledigt**: `tools/gen/Gen-Ids.ps1` |
 | 4.2 | Buffs | **erledigt**: C#-Dump per Reflection, `tools/gen/Gen-Buffs.ps1` |
 | 4.3 | Mechaniken | **erledigt in Phase 7**: `docs/phase7/mechanics.tsv` mit `tools/gen/Gen-Mechanics.ps1`, die Bedingungen sind als Rust-Code portiert (`docs/phase7/MECHANICS.md`) |
-| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | Tabellen erledigt (`tools/gen/Gen-Rules.ps1`); Auswertung der Modifikatoren für Buffs auf Spieler und Gegner portiert (96 % identisch), Instant-Cast-Finder und die Delegaten nicht, siehe unten |
+| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | Tabellen erledigt (`tools/gen/Gen-Rules.ps1`); Auswertung der Modifikatoren für Buffs auf Spieler und Gegner portiert (99,2 % identisch), Instant-Cast-Finder und die Delegaten nicht, siehe unten |
 | 4.5 | API-Daten als `rkyv` | **erledigt und gemessen**: Crate `ei-api`, siehe unten |
 | 4.6 | CI-Drift-Pruefung | **Job geschrieben, auf GitHub noch nie gelaufen**: `.github/workflows/data-drift.yml` |
 
@@ -58,10 +58,17 @@ Messung (`ei-parity ... --damage`, 103 Logs, Vergleich mit `damageModifiers` und
 
 | Umfang | verglichen | Abweichungen |
 | --- | ---: | ---: |
-| Spieler, alle Gegner | 5.737 | 214 |
-| Spieler je Ziel | 16.346 | 196 |
+| Spieler, alle Gegner | 5.737 | 45 |
+| Spieler je Ziel | 16.346 | 7 |
+| Boon-Graph der Spieler (`boonsStates`) | 950 | 2 |
+| Zustands-Graph der Spieler (`conditionsStates`) | 950 | 0 |
 
-Die Abweichungen sind fast alle klein (Gewinn um etwa 0,1 bis 1 %, Trefferzahl meist gleich): etwa die Hälfte betrifft Modifikatoren auf den abgeleiteten Boon- und Zustandsgraphen, die andere Hälfte Modifikatoren auf Buffs der Gegner (Verwundbarkeit, Buff 738), deren Stapel der Core nur mit dem Spieler-Simulator rechnet und die bisher nicht gegen C# geprüft sind (das Referenz-JSON enthält für Gegner keine Verläufe). Die Ursache ist nicht gefunden. Gesichert ist nur, dass die Behandlung gleicher Zeitpunkte stimmt: Wählt man bei einem Treffer genau auf einer Segmentgrenze stets das frühere oder das spätere Segment, steigen die Abweichungen auf über 2.900.
+Der erste Stand hatte 214 und 196 Abweichungen. Gefunden wurden drei Ursachen im Aufbau der Graphen, die an Treffern auf Segmentgrenzen und an der Binärsuche hängen:
+- C# legt je Buff ein erstes Segment `(Logstart, Beginn des ersten Stapels, 0)` an, auch mit Länge 0; `FuseSegments` entfernt nur Segmente mit Beginn nach dem Ende. Mein erster Aufbau über Wertwechsel ließ diese Segmente weg und veränderte so die Suchpfade.
+- Die Graphen "Anzahl Boons" und "Anzahl Zustände" werden mit `MergePresenceInto` in der Reihenfolge der Buffs gemischt, und der Zeitbereich des Ergebnisses hängt vom ersten Buff ab. Die Reihenfolge ist die des ersten Datensatzes des Buffs beim Agenten (`BuffResult::first_seq`), nicht die der ID.
+- Ein leerer Graph (Gegner ohne Boons) ist nicht "voll".
+
+Rest: 40 der 45 Abweichungen liegen in Logs mit zusammengeführten Zielen (Deimos, Xera, McLeod, Spukende Statue), wo das Gegnerziel in C# ein anderer Agent ist als im Core (bekannter Punkt der Zielliste, Buffs auf Gegner sind dort nicht verglichen). Zwei Einträge (Ankka, Spieler Traia Seelendieb: Verderbnis, Buff 62653) berechnet der Core, das Referenz-JSON hat sie nicht; Ursache nicht gefunden. Die zwei Boon-Graphen mit Unterschied (10 ms und 2 ms) sind die bekannten Fälle der Heilungs-Logik. Die Behandlung gleicher Zeitpunkte ist gesichert: Wählt man bei einem Treffer genau auf einer Segmentgrenze stets das frühere oder das spätere Segment, steigen die Abweichungen auf über 2.900.
 
 Grenzen: Gain-Berechner haben nur die Parameter, die als primitive Felder stehen (`ExpectedStacks`, `Cap`, `ConstantGain`). Die 7 Ingenieur-Kit-Finder haben keinen Datensatz in der Tabelle, ihre Zustandsmaschine ist Code. `Available` und `Keep` (nach Build, Modus und Log) sind Laufzeitlogik und noch nicht portiert.
 
