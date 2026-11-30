@@ -492,6 +492,52 @@ pub struct OffsetAnalysis {
     pub sub_phases: Option<Vec<crate::subphases::SubPhase>>,
 }
 
+/// What the phases of the encounters need besides the targets.
+fn phase_extras(
+    kept: &Kept,
+    agents: evtc_ingest::AgentTable<'_>,
+    offset: i64,
+    duration: i64,
+    players: Vec<u64>,
+) -> crate::subphases::Extras {
+    use crate::encounter as enc;
+    use ei_data::species_ids::target_id as id;
+    let (deimos, deimos_targets) = match enc::deimos_facts(kept, agents, offset, duration) {
+        Some((facts, targets)) => (Some(facts), targets),
+        None => (None, Vec::new()),
+    };
+    let (harvest_targets, harvest) = enc::harvest_targets(kept, agents, offset);
+    let mut extra_targets = enc::qadim_lamps(kept, agents, offset);
+    extra_targets.extend(harvest_targets);
+    extra_targets.extend(enc::adina_hands(kept, offset));
+    extra_targets.extend(enc::xera_bloodstones(kept, agents, offset, duration));
+    extra_targets.extend(deimos_targets);
+    extra_targets.extend(enc::ferrous_bombs(kept, agents, offset));
+    crate::subphases::Extras {
+        players,
+        tormented: enc::species_lifetimes(kept, agents, offset, &[25_829, 26_000, 25_623]),
+        challenge: enc::challenge_mode(kept, agents),
+        deimos,
+        harvest,
+        aetherblade: crate::subphases::AetherbladeTrash {
+            phantoms: enc::species_lifetimes(kept, agents, offset, &[24_404]),
+            beams: enc::species_lifetimes(kept, agents, offset, &[25_284, 25_287]),
+        },
+        blooms: enc::species_lifetimes(kept, agents, offset, &[17_732]),
+        first_times: [id::XERA2, id::FAKE_XERA]
+            .into_iter()
+            .map(|id| {
+                (
+                    id,
+                    enc::species_first_times(kept, agents, offset, id.cast_unsigned()),
+                )
+            })
+            .collect(),
+        extra_targets,
+        pyre_starts: enc::species_first_times(kept, agents, offset, 21_050),
+    }
+}
+
 /// Determines the encounter offset of a log.
 ///
 /// # Errors
@@ -528,27 +574,13 @@ pub fn analyze_offset(data: &[u8]) -> Result<OffsetAnalysis, AnalysisError> {
             &targets,
             offset.unwrap_or(0),
             duration,
-            &crate::subphases::Extras {
-                players: addresses.clone(),
-                tormented: crate::encounter::species_lifetimes(
-                    &kept,
-                    evtc.agents(),
-                    offset.unwrap_or(0),
-                    &[25_829, 26_000, 25_623],
-                ),
-                extra_targets: {
-                    let mut extra =
-                        crate::encounter::qadim_lamps(&kept, evtc.agents(), offset.unwrap_or(0));
-                    extra.extend(crate::encounter::adina_hands(&kept, offset.unwrap_or(0)));
-                    extra
-                },
-                pyre_starts: crate::encounter::species_first_times(
-                    &kept,
-                    evtc.agents(),
-                    offset.unwrap_or(0),
-                    21_050,
-                ),
-            },
+            &phase_extras(
+                &kept,
+                evtc.agents(),
+                offset.unwrap_or(0),
+                duration,
+                addresses,
+            ),
         ),
         breakbar_phases: crate::phases::breakbar_phases(
             &kept,

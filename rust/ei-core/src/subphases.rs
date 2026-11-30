@@ -18,6 +18,18 @@ const PHASE_TIME_LIMIT: i64 = 1000;
 /// `ParserHelper.ServerDelayConstant`.
 const SERVER_DELAY: i64 = 10;
 
+mod aetherblade;
+pub use aetherblade::AetherbladeTrash;
+mod arkk;
+mod balrior;
+mod deimos;
+mod escort;
+mod harvest;
+mod kaineng;
+mod peerless;
+mod xera;
+mod xunlai;
+
 /// A sub phase of the fight.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubPhase {
@@ -34,9 +46,69 @@ struct Fight<'a> {
     targets: &'a [Target],
     offset: i64,
     duration: i64,
+    /// Whether the fight is in the challenge mode.
+    challenge: bool,
+}
+
+/// An animated cast of a target, relative to the start of the fight.
+struct CastSpan {
+    start: i64,
+    end: i64,
+    skill: i64,
+    /// The stop record is missing; the end is the start plus the expected duration.
+    unknown: bool,
 }
 
 impl Fight<'_> {
+    /// The animated casts of skills (all if empty) by a target, by start, with the cast that has no
+    /// stop record (`AnimatedCastEvent`).
+    fn cast_spans(&self, target: &Target, skill_ids: &[i64]) -> Vec<CastSpan> {
+        /// `ArcDPSBuilds.AnimWithScaledDurations`.
+        const SCALED_DURATIONS: i32 = 20_191_107;
+        let events: Vec<&CombatRecord> = self
+            .of_target(target, &[sc::ANIMATION_START, sc::ANIMATION_STOP])
+            .filter(|e| skill_ids.is_empty() || skill_ids.contains(&i64::from(e.skill_id)))
+            .collect();
+        let mut casts = Vec::new();
+        for (i, e) in events.iter().enumerate() {
+            if e.state_change != sc::ANIMATION_START {
+                continue;
+            }
+            let start = e.time - self.offset;
+            let stop = events[i + 1..]
+                .iter()
+                .find(|n| n.state_change == sc::ANIMATION_STOP && n.skill_id == e.skill_id);
+            let (end, unknown) = if let Some(n) = stop {
+                let real = n.time - e.time;
+                let stated = i64::from(n.value);
+                (
+                    start
+                        + if (stated - real).abs() > 10 {
+                            real
+                        } else {
+                            stated
+                        },
+                    false,
+                )
+            } else {
+                let expected = if self.kept.version.build >= SCALED_DURATIONS {
+                    e.buff_dmg
+                } else {
+                    e.value
+                };
+                ((start + i64::from(expected)).min(self.duration), true)
+            };
+            if (0..=self.duration).contains(&start) {
+                casts.push(CastSpan {
+                    start,
+                    end,
+                    skill: i64::from(e.skill_id),
+                    unknown,
+                });
+            }
+        }
+        casts
+    }
     fn redirect(&self, a: u64) -> u64 {
         *self.kept.agent_redirection.get(&a).unwrap_or(&a)
     }
@@ -300,10 +372,21 @@ impl Fight<'_> {
                 continue;
             }
             let start = e.time - self.offset;
+            // `AnimatedCastEvent`: the end is the start plus the duration the stop record states,
+            // unless that is more than the server delay off the time between the records
             let end = events[i + 1..]
                 .iter()
                 .find(|n| n.state_change == sc::ANIMATION_STOP && n.skill_id == e.skill_id)
-                .map_or(start, |n| n.time - self.offset);
+                .map_or(start, |n| {
+                    let real = n.time - e.time;
+                    let stated = i64::from(n.value);
+                    start
+                        + if (stated - real).abs() > 10 {
+                            real
+                        } else {
+                            stated
+                        }
+                });
             if (0..=self.duration).contains(&start) {
                 casts.push((start, end, i64::from(e.skill_id)));
             }
@@ -1951,6 +2034,18 @@ pub struct Extras {
     /// Agents of volatile species that are no regular targets (the lamps of Qadim, the hands of
     /// Adina).
     pub extra_targets: Vec<Target>,
+    /// Whether the fight is in the challenge mode.
+    pub challenge: bool,
+    /// What the phases of Deimos need (`None` for the other encounters).
+    pub deimos: Option<crate::encounter::DeimosFacts>,
+    /// The facts about the dragons of the Harvest Temple.
+    pub harvest: crate::encounter::HarvestFacts,
+    /// The trash mobs of the Aetherblade Hideout.
+    pub aetherblade: AetherbladeTrash,
+    /// The solar blooms of Arkk as (first, last, end).
+    pub blooms: Vec<(i64, i64, i64)>,
+    /// The first times of the agents of some species (the fake Xera and the second Xera).
+    pub first_times: std::collections::HashMap<i32, Vec<i64>>,
 }
 
 /// The sub phases of an encounter, or `None` if its phases are not ported. Times are relative to
@@ -1975,8 +2070,14 @@ pub fn encounter_phases(
         targets,
         offset,
         duration,
+        challenge: extras.challenge,
     };
     let trigger = i32::from(kept.trigger_id);
+    if trigger == 43_488 {
+        let mut phases = fight.harvest_temple(&extras.harvest);
+        finish(&mut phases);
+        return Some(phases);
+    }
     let main = targets.iter().position(|t| t.species == trigger)?;
     let mut phases = match trigger {
         species::GORSEVAL => fight.alternating(
@@ -2088,6 +2189,26 @@ pub fn encounter_phases(
         ),
         species::URA => fight.ura(main)?,
         species::DECIMA => fight.decima(main),
+        species::DECIMA_CM => fight.decima_cm(main),
+        species::GREER => fight.greer(main),
+        species::MAI_TRIN_RAID => fight.aetherblade(main, &extras.aetherblade),
+        species::ARKK => fight.arkk(main, &extras.blooms),
+        species::DEIMOS => fight.deimos(main, extras.deimos.unwrap_or_default()),
+        species::XERA => fight.xera(
+            main,
+            extras
+                .first_times
+                .get(&species::FAKE_XERA)
+                .map_or(&[], Vec::as_slice),
+            extras
+                .first_times
+                .get(&species::XERA2)
+                .map_or(&[], Vec::as_slice),
+        ),
+        species::MC_LEOD_THE_SILENT => fight.mcleod(main),
+        species::QADIM_THE_PEERLESS => fight.peerless_qadim(main),
+        species::ANKKA => fight.ankka(main),
+        species::MINISTER_LI | species::MINISTER_LI_CM => fight.minister_li(main, &extras.players),
         species::MURSAAT_OVERSEER => fight.by_health(main, &[75.0, 50.0, 25.0, 0.0], (0, duration)),
         16_169 | 16_202 | 16_178 | 16_198 | 16_177 | 16_199 | 19_676 | 19_645 | 16_174 | 16_176 => {
             fight.golem(main)

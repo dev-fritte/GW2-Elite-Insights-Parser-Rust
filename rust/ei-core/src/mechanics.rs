@@ -792,16 +792,18 @@ fn achievement_row(
 
 /// An effect record: when it starts, who created it, the agent it is located at (if it follows
 /// one) and which effect it is.
-struct Effect {
-    time: i64,
+pub(crate) struct Effect {
+    pub(crate) time: i64,
     src: u64,
     dst: Option<u64>,
-    guid: [u8; 16],
+    pub(crate) guid: [u8; 16],
+    /// Where the effect is, if it is not around an agent.
+    pub(crate) position: Option<[f32; 3]>,
 }
 
 /// The effects of the log (`EffectEvent`s): the records that start an effect, with the GUID the
 /// log assigns to the effect id. Effects on a moving platform are dropped like in C#.
-fn effect_records(kept: &Kept) -> Vec<Effect> {
+pub(crate) fn effect_records(kept: &Kept) -> Vec<Effect> {
     let guids: HashMap<u32, [u8; 16]> = kept
         .events
         .iter()
@@ -823,11 +825,28 @@ fn effect_records(kept: &Kept) -> Vec<Effect> {
             if platform || e.skill_id == 0 {
                 return None;
             }
+            let position = match e.state_change {
+                sc::EFFECT_45 | sc::EFFECT_51 if e.dst_agent == 0 => Some([
+                    f32::from_bits(e.value.cast_unsigned()),
+                    f32::from_bits(e.buff_dmg.cast_unsigned()),
+                    f32::from_bits(e.overstack_value),
+                ]),
+                sc::EFFECT_GROUND_CREATE => {
+                    let mut bytes = [0u8; 12];
+                    bytes[..8].copy_from_slice(&e.dst_agent.to_le_bytes());
+                    bytes[8..].copy_from_slice(&e.value.to_le_bytes());
+                    let short =
+                        |i: usize| f32::from(i16::from_le_bytes([bytes[2 * i], bytes[2 * i + 1]]));
+                    Some([short(0) * 10.0, short(1) * 10.0, short(2) * 10.0])
+                }
+                _ => None,
+            };
             Some(Effect {
                 time: e.time,
                 src: redirect(e.src_agent),
                 dst,
                 guid: *guids.get(&e.skill_id)?,
+                position,
             })
         })
         .collect()
@@ -1611,15 +1630,20 @@ fn enemy_effect_events(
         .iter()
         .filter(|f| m.guids.contains(&f.guid))
         .filter_map(|f| {
-            let name = lookup.names.get(&f.src).cloned().or_else(|| {
-                // agents without a name stand for the environment
-                let unnamed = lookup
-                    .table
-                    .iter()
-                    .find(|a| a.address() == f.src)
-                    .is_none_or(|a| a.name().starts_with('\0') || a.name().is_empty());
-                unnamed.then(|| ENVIRONMENT.to_owned())
-            })?;
+            // the greens of the Harvest Temple belong to agents C# creates for them
+            let green = crate::encounter::harvest_green(f.guid, f.position);
+            let name = green
+                .map(str::to_owned)
+                .or_else(|| lookup.names.get(&f.src).cloned())
+                .or_else(|| {
+                    // agents without a name stand for the environment
+                    let unnamed = lookup
+                        .table
+                        .iter()
+                        .find(|a| a.address() == f.src)
+                        .is_none_or(|a| a.name().starts_with('\0') || a.name().is_empty());
+                    unnamed.then(|| ENVIRONMENT.to_owned())
+                })?;
             Some((f.time - fight.offset, name))
         })
         .collect()
@@ -2741,9 +2765,13 @@ fn dhuum_seals(kept: &Kept, table: evtc_ingest::AgentTable<'_>) -> std::collecti
         .filter(|e| e.state_change == sc::MAX_HEALTH_UPDATE && e.dst_agent <= 1 && e.src_agent != 0)
         .map(|e| redirect(e.src_agent))
         .filter(|a| {
-            table
-                .iter()
-                .any(|t| t.address() == *a && t.hitbox_width() == 16)
+            // a gadget (`AgentType.VolatileSpecies`) with a hitbox width of 16
+            table.iter().any(|t| {
+                t.address() == *a
+                    && t.is_elite() == u32::MAX
+                    && t.profession() & 0xFFFF_0000 == 0xFFFF_0000
+                    && t.hitbox_width() == 16
+            })
         })
         .collect();
     let mut moving: std::collections::HashSet<u64> = std::collections::HashSet::new();
