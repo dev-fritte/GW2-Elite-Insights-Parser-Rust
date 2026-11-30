@@ -142,6 +142,46 @@ pub enum Trigger {
     Missile(i64),
 }
 
+/// A checker of a finder that a helper method of C# created, with the values it captured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Check {
+    /// The source agent has the specialisation (`UsingSrcSpecChecker`).
+    SrcSpec(&'static str),
+    /// The source agent has the base profession.
+    SrcBaseSpec(&'static str),
+    /// The source agent does not have the base profession.
+    SrcNotBaseSpec(&'static str),
+    /// The source agent has one of the specialisations.
+    SrcSpecs(&'static [&'static str]),
+    /// The effect is around an agent that has the specialisation.
+    DstSpec(&'static str),
+    /// The effect is around an agent that has the base profession.
+    DstBaseSpec(&'static str),
+    /// The buff goes to an agent that has the specialisation.
+    ToSpec(&'static str),
+    /// The buff goes to an agent that does not have the specialisation.
+    ToNotSpec(&'static str),
+    /// The effect is around an agent.
+    IsAroundDst,
+    /// The effect is not around an agent.
+    NotIsAroundDst,
+    /// Another effect of the same caster starts at the time (`UsingSecondaryEffectSameSrcChecker`).
+    SecondarySameSrc { effect: [u8; 16], offset: i64, epsilon: i64 },
+    /// No other effect of the same caster starts at the time and place.
+    NoSecondarySameSrcSamePosition { effect: [u8; 16], offset: i64, epsilon: i64 },
+    /// A delegate written inline in the C# list, or a helper this table does not know.
+    Other,
+}
+
+/// An enable condition of a finder (`UsingEnable`), besides the one every kind has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Enable {
+    /// The finder is off when the log has effect data.
+    NoEffects,
+    /// The finder is off when the log has missile data.
+    NoMissiles,
+}
+
 /// One instant cast finder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstantCastDef {
@@ -168,9 +208,34 @@ pub struct InstantCastDef {
     /// Species the caster is redirected to if it has no name (`UsingAgentRedirectionIfUnknown`), 0 if none.
     pub species_redirect: i32,
     pub trigger: Trigger,
+    /// The checkers in the order the C# code adds them (without the one of the kind itself).
+    pub checks: &'static [Check],
+    pub enables: &'static [Enable],
 }
 
 '@)
+function Quote([string]$v) { return [string][char]34 + $v + [char]34 }
+function Check-Code([string]$item) {
+    if ($item -notmatch '^([^(]*)\((.*)\)$') { return 'Check::Other' }
+    $name = $Matches[1]; $kv = @{}
+    foreach ($pair in ($Matches[2] -split ",")) { $p = $pair -split "=", 2; if ($p.Count -eq 2) { $kv[$p[0]] = $p[1].TrimEnd(")") } }
+
+    switch ($name) {
+        'UsingSrcSpecChecker' { return "Check::SrcSpec($(Quote $kv['spec']))" }
+        'UsingSrcBaseSpecChecker' { return "Check::SrcBaseSpec($(Quote $kv['spec']))" }
+        'UsingSrcNotBaseSpecChecker' { return "Check::SrcNotBaseSpec($(Quote $kv['spec']))" }
+        'UsingSrcSpecsChecker' { return "Check::SrcSpecs(&[$((($kv['specs'] -split '\|') | ForEach-Object { Quote $_ }) -join ', ')])" }
+        'UsingDstSpecChecker' { return "Check::DstSpec($(Quote $kv['spec']))" }
+        'UsingDstBaseSpecChecker' { return "Check::DstBaseSpec($(Quote $kv['spec']))" }
+        'UsingToSpecChecker' { return "Check::ToSpec($(Quote $kv['spec']))" }
+        'UsingToNotSpecChecker' { return "Check::ToNotSpec($(Quote $kv['spec']))" }
+        'UsingIsAroundDstChecker' { return 'Check::IsAroundDst' }
+        'UsingNotIsAroundDstChecker' { return 'Check::NotIsAroundDst' }
+        'UsingSecondaryEffectSameSrcChecker' { return "Check::SecondarySameSrc { effect: [$(Guid-Bytes $kv['effect'])], offset: $($kv['timeOffset']), epsilon: $($kv['epsilon']) }" }
+        'UsingNoSecondaryEffectSameSrcCheckerOnSamePosition' { return "Check::NoSecondarySameSrcSamePosition { effect: [$(Guid-Bytes $kv['effect'])], offset: $($kv['timeOffset']), epsilon: $($kv['epsilon']) }" }
+        default { return 'Check::Other' }
+    }
+}
 function Guid-Bytes([string]$g) {
     $hex = $g.Replace('-', '')
     if ($hex.Length -ne 32) { throw "bad guid: $g" }
@@ -201,9 +266,11 @@ foreach ($r in $rows) {
             $trigger = $t
         }
     }
+    $checks = (($r.CheckerList -split ';') | Where-Object { $_ -and $_ -ne '.ctor()' } | ForEach-Object { Check-Code $_ }) -join ', '
+    $enables = (($r.EnableList -split ';') | Where-Object { $_ -and $_ -ne '.ctor()' } | ForEach-Object { if ($_ -eq 'UsingDisableWithEffectData()') { 'Enable::NoEffects' } else { 'Enable::NoMissiles' } }) -join ', '
     $swap = if ($r.Swap) { $r.Swap } else { 'None' }
     $na = if ($r.NotAccurate -eq '1') { 'true' } else { 'false' }
-    [void]$sb.Append("    InstantCastDef { list: $(Rust-Str $r.List), kind: FinderKind::$($r.Kind), skill: $($r.Skill), origin: CastOrigin::$($r.Origin), icd: $($r.Icd), time_offset: $($r.TimeOffset), not_accurate: $na, swap: WeaponSwap::$swap, min_build: $(U64 $r.MinBuild), max_build: $(U64 $r.MaxBuild), min_evtc_build: $(I32 $r.MinEvtcBuild), max_evtc_build: $(I32 $r.MaxEvtcBuild), enable: $($r.Enable), checkers: $($r.Checkers), minions: $(if ($r.Flags -match 'Minions') { 'true' } else { 'false' }), species_redirect: $(if ($r.Flags -match 'Redirect=(d+)') { $Matches[1] } else { '0' }), trigger: $trigger },`n")
+    [void]$sb.Append("    InstantCastDef { list: $(Rust-Str $r.List), kind: FinderKind::$($r.Kind), skill: $($r.Skill), origin: CastOrigin::$($r.Origin), icd: $($r.Icd), time_offset: $($r.TimeOffset), not_accurate: $na, swap: WeaponSwap::$swap, min_build: $(U64 $r.MinBuild), max_build: $(U64 $r.MaxBuild), min_evtc_build: $(I32 $r.MinEvtcBuild), max_evtc_build: $(I32 $r.MaxEvtcBuild), enable: $($r.Enable), checkers: $($r.Checkers), minions: $(if ($r.Flags -match 'Minions') { 'true' } else { 'false' }), species_redirect: $(if ($r.Flags -match 'Redirect=(d+)') { $Matches[1] } else { '0' }), trigger: $trigger, checks: &[$checks], enables: &[$enables] },`n")
 }
 [void]$sb.Append("];`n")
 Write-File (Join-Path $Out 'instant_casts.rs') $sb

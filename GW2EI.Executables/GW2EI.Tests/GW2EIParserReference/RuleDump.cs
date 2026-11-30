@@ -58,6 +58,34 @@ internal static class RuleDump
         }
     }
 
+    /// <summary>The delegates of a list as method name and captured values: a checker made by a helper method such as UsingBySpecChecker keeps the name of that method.</summary>
+    private static string Delegates(object? o, string name)
+    {
+        if (Get(o, name) is not IEnumerable list) { return ""; }
+        var parts = new List<string>();
+        foreach (var item in list)
+        {
+            if (item is not Delegate d) { continue; }
+            string method = d.Method.Name;
+            int open = method.IndexOf('<');
+            int close = method.IndexOf('>');
+            string owner = open >= 0 && close > open ? method.Substring(open + 1, close - open - 1) : method;
+            var captured = new List<string>();
+            if (d.Target != null)
+            {
+                foreach (var f in d.Target.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).OrderBy(f => f.Name, StringComparer.Ordinal))
+                {
+                    var v = f.GetValue(d.Target);
+                    if (v is Delegate) { captured.Add(f.Name + "=<delegate>"); }
+                    else if (v is null || v.GetType().IsPrimitive || v is string || v is Guid || v is Enum || v is IEnumerable) { captured.Add(f.Name + "=" + Str(v)); }
+                    else { captured.Add(f.Name + "=<" + v.GetType().Name + ">"); }
+                }
+            }
+            parts.Add(owner + "(" + string.Join(",", captured) + ")");
+        }
+        return string.Join(";", parts);
+    }
+
     private static string Count(object? o, string name) => Str(Get(o, name) is ICollection c ? c.Count : 0);
 
     private static IEnumerable<(string Owner, IEnumerable<object> Items)> Lists(string element)
@@ -125,7 +153,7 @@ internal static class RuleDump
     {
         var sb = new StringBuilder();
         Row(sb, "List", "Kind", "Skill", "Origin", "Icd", "TimeOffset", "NotAccurate", "Swap", "MinBuild", "MaxBuild", "MinEvtcBuild", "MaxEvtcBuild",
-            "Enable", "Checkers", "Source", "Flags");
+            "Enable", "Checkers", "Source", "Flags", "CheckerList", "EnableList");
         int rows = 0;
         var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
         foreach (var (owner, items) in Lists("InstantCastFinder"))
@@ -144,7 +172,7 @@ internal static class RuleDump
                 Row(sb, owner, f.GetType().Name, Str(Get(f, "SkillID")), Str(Get(f, "CastOrigin")), Str(Get(f, "ICD")), Str(Get(f, "TimeOffset")),
                     Str(Get(f, "NotAccurate")), swap,
                     Str(Get(f, "_minBuild")), Str(Get(f, "_maxBuild")), Str(Get(f, "_minEvtcBuild")), Str(Get(f, "_maxEvtcBuild")),
-                    Count(f, "_enableConditions"), Count(f, "_checkers"), source, string.Join("|", finderFlags));
+                    Count(f, "_enableConditions"), Count(f, "_checkers"), source, string.Join("|", finderFlags), Delegates(f, "_checkers"), Delegates(f, "_enableConditions"));
                 rows++;
             }
         }
