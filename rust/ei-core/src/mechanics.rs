@@ -794,7 +794,7 @@ fn achievement_row(
 /// one) and which effect it is.
 pub(crate) struct Effect {
     pub(crate) time: i64,
-    src: u64,
+    pub(crate) src: u64,
     dst: Option<u64>,
     pub(crate) guid: [u8; 16],
     /// Where the effect is, if it is not around an agent.

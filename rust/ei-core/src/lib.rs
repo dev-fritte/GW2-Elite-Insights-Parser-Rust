@@ -10,6 +10,7 @@ pub mod damage;
 pub mod damage_mods;
 pub mod encounter;
 pub mod graphs;
+pub mod instant_casts;
 pub mod keep;
 pub mod mechanics;
 pub mod meta;

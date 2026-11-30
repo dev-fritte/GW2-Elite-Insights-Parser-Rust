@@ -32,6 +32,7 @@ pub fn compare_log(
     let duration = analysis.duration;
     compare_mechanics(&analysis, reference, label, stats);
     compare_mods(&analysis, reference, label, stats);
+    compare_instants(&analysis, reference, label, stats);
     let players = &analysis.players;
     let theirs_all = reference
         .get("players")
@@ -877,4 +878,88 @@ fn to_changes(graph: &[ei_core::damage_mods::Seg]) -> Vec<(i64, i64)> {
         .iter()
         .map(|&(start, _, value)| (start, i64::from(value)))
         .collect()
+}
+
+/// Compares the instant casts of the ported finders with the casts of length 0 in `rotation`, for
+/// the skills all of whose finders are ported.
+fn compare_instants(
+    analysis: &ei_core::pipeline::DamageAnalysis,
+    reference: &Value,
+    label: &str,
+    stats: &mut BTreeMap<&'static str, DamageStats>,
+) {
+    let theirs_all = reference
+        .get("players")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let comparable = &analysis.instant_casts.comparable;
+    for ours in &analysis.players {
+        let Some(theirs) = theirs_all.iter().find(|p| {
+            p.get("account").and_then(Value::as_str).is_some_and(|a| {
+                a == ours.player.account || a.trim_start_matches(':') == ours.player.account
+            })
+        }) else {
+            continue;
+        };
+        let mut expected: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+        for entry in theirs
+            .get("rotation")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(id) = entry.get("id").and_then(Value::as_i64) else {
+                continue;
+            };
+            if !comparable.contains(&id) {
+                continue;
+            }
+            for skill in entry
+                .get("skills")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if skill.get("duration").and_then(Value::as_i64) == Some(0)
+                    && let Some(time) = skill.get("castTime").and_then(Value::as_i64)
+                {
+                    expected.entry(id).or_default().push(time);
+                }
+            }
+        }
+        let mut mine: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+        for cast in &analysis.instant_casts.casts {
+            // the rotation lists the casts inside of the fight
+            if cast.caster == ours.player.address
+                && comparable.contains(&cast.skill)
+                && (0..=analysis.duration).contains(&cast.time)
+            {
+                mine.entry(cast.skill).or_default().push(cast.time);
+            }
+        }
+        let skills: std::collections::BTreeSet<i64> =
+            expected.keys().chain(mine.keys()).copied().collect();
+        for skill in skills {
+            let mut a = mine.get(&skill).cloned().unwrap_or_default();
+            let mut b = expected.get(&skill).cloned().unwrap_or_default();
+            a.sort_unstable();
+            b.sort_unstable();
+            let s = stats.entry("instant casts").or_default();
+            s.compared += 1;
+            if a != b {
+                s.mismatches += 1;
+                if s.examples.len() < 5000 {
+                    s.examples.push(format!(
+                        "{label} {}: skill {skill}: core {} casts, reference {} (first difference {:?} / {:?})",
+                        ours.player.character,
+                        a.len(),
+                        b.len(),
+                        a.iter().zip(&b).find(|(x, y)| x != y).map(|p| *p.0),
+                        a.iter().zip(&b).find(|(x, y)| x != y).map(|p| *p.1),
+                    ));
+                }
+            }
+        }
+    }
 }

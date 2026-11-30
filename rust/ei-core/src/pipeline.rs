@@ -265,6 +265,8 @@ pub struct DamageAnalysis {
     pub mechanics: Vec<crate::mechanics::MechanicRow>,
     /// The players the mechanics refer to.
     pub mechanic_players: Vec<Player>,
+    /// The instant casts of the ported finders.
+    pub instant_casts: crate::instant_casts::InstantCasts,
 }
 
 /// The graphs of one player.
@@ -526,12 +528,18 @@ pub fn analyze_damage(
             mods,
         });
     }
+    let instant_casts = crate::instant_casts::compute(
+        &ctx,
+        &mechanic_players,
+        &crate::mechanics::effect_records(&kept),
+    );
     Ok(DamageAnalysis {
         duration: timing.duration,
         players: out,
         targets,
         mechanics,
         mechanic_players,
+        instant_casts,
     })
 }
 
