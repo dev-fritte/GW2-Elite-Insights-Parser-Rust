@@ -88,7 +88,7 @@ internal static class RuleDump
     {
         var sb = new StringBuilder();
         Row(sb, "List", "Kind", "Id", "Name", "DamageSource", "GainPerStack", "SrcType", "CompareType", "Sources", "GainComputer",
-            "Mode", "MinBuild", "MaxBuild", "MinEvtcBuild", "MaxEvtcBuild", "Buffs", "Skill", "Flags", "Checkers", "EarlyExit", "GainAdjuster", "Icon");
+            "Mode", "MinBuild", "MaxBuild", "MinEvtcBuild", "MaxEvtcBuild", "Buffs", "SourceBuffs", "SourceGain", "Tracker", "Skill", "Flags", "Checkers", "EarlyExit", "GainAdjuster", "Icon");
         int rows = 0;
         var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
         foreach (var (owner, items) in Lists("DamageModifierDescriptor"))
@@ -98,8 +98,11 @@ internal static class RuleDump
                 if (!seen.Add(d)) { continue; }
                 var tracker = Get(d, "Tracker");
                 string buffs = tracker == null ? "" : Str(Get(tracker, "_ids") ?? Get(tracker, "_id"));
+                var sourceTracker = Get(d, "_trackerSource");
+                string sourceBuffs = sourceTracker == null ? "" : Str(Get(sourceTracker, "_ids") ?? Get(sourceTracker, "_id"));
+                string sourceGain = Get(d, "_gainComputerSource")?.GetType().Name ?? "";
                 var flags = new List<string>();
-                foreach (var flag in new[] { "Approximate", "WithAbsorbedDamageEvents", "FoeAlwaysMaster", "ActorAlwaysMaster", "SpecSpecificShared", "FromDst", "IsCounter" })
+                foreach (var flag in new[] { "Approximate", "WithAbsorbedDamageEvents", "FoeAlwaysMaster", "ActorAlwaysMaster", "SpecSpecificShared", "FromDst", "FromSrc", "IsCounter" })
                 {
                     if (Get(d, flag) is true) { flags.Add(flag); }
                 }
@@ -109,7 +112,7 @@ internal static class RuleDump
                     Str(Get(d, "SrcType")), Str(Get(d, "CompareType")), Str(Get(d, "Srcs")),
                     (gc?.GetType().Name ?? "") + (gcParams.Length == 0 ? "" : ":" + gcParams), Str(Get(d, "Mode")),
                     Str(Get(d, "_minBuild")), Str(Get(d, "_maxBuild")), Str(Get(d, "_minEvtcBuild")), Str(Get(d, "_maxEvtcBuild")),
-                    buffs, Str(Get(d, "_skillID")), string.Join('|', flags), Count(d, "_dlCheckers"), Count(d, "_earlyExitCheckers"),
+                    buffs, sourceBuffs, sourceGain, tracker?.GetType().Name ?? "", Str(Get(d, "_skillID")), string.Join('|', flags), Count(d, "_dlCheckers"), Count(d, "_earlyExitCheckers"),
                     Str(Get(d, "GainAdjuster") != null), Str(Get(d, "Icon")));
                 rows++;
             }

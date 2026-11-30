@@ -64,6 +64,11 @@ pub struct DamageModifierDef {
     pub max_evtc_build: i32,
     /// The buffs the modifier follows (`BuffOnActor`, `BuffOnFoe`, counters).
     pub buffs: &'static [i64],
+    /// The buffs the actor itself must have (or lack, see `source_absence`) for a `BuffOnFoe` modifier.
+    pub source_buffs: &'static [i64],
+    pub source_absence: bool,
+    /// More than one buff is followed and the stack count is the number of buffs present (`BuffsTrackerMulti`).
+    pub multi: bool,
     /// The skill of a `SkillDamageModifier`, 0 otherwise.
     pub skill: i64,
     pub approximate: bool,
@@ -73,6 +78,8 @@ pub struct DamageModifierDef {
     pub spec_specific_shared: bool,
     /// The buffs are on the foe, seen from the actor (`WithBuffOnActorFromFoe`).
     pub from_dst: bool,
+    /// The buffs are on the actor, seen from the foe (`WithBuffOnFoeFromActor`).
+    pub from_src: bool,
     pub counter: bool,
     /// Number of damage checkers (delegates) of the modifier: 0 means the data alone decide.
     pub checkers: u8,
@@ -92,8 +99,10 @@ foreach ($r in $rows) {
     $b = { param($n) if ($flags -contains $n) { 'true' } else { 'false' } }
     $src = ($r.Sources -split '\|' | ForEach-Object { "ModSource::$_" }) -join ', '
     $buffs = if ($r.Buffs) { ($r.Buffs -split '\|' | ForEach-Object { [long]$_ } | Sort-Object) -join ', ' } else { '' }
+    $sourceBuffs = if ($r.SourceBuffs) { ($r.SourceBuffs -split '\|' | ForEach-Object { [long]$_ } | Sort-Object) -join ', ' } else { '' }
+    $sourceAbsence = if ($r.SourceGain -like '*Absence*') { 'true' } else { 'false' }
     $skill = if ($r.Skill) { $r.Skill } else { '0' }
-    [void]$sb.Append("    DamageModifierDef { list: $(Rust-Str $r.List), kind: ModKind::$($r.Kind), id: $($r.Id), name: $(Rust-Str $r.Name), damage_source: DamageSource::$($r.DamageSource), gain_per_stack: $(F64 $r.GainPerStack), src_type: DamageType::$($r.SrcType), compare_type: DamageType::$($r.CompareType), sources: &[$src], gain: Gain::$($gc[0]), gain_param: $param, mode: Mode::$(Mode-Name $r.Mode), min_build: $(U64 $r.MinBuild), max_build: $(U64 $r.MaxBuild), min_evtc_build: $(I32 $r.MinEvtcBuild), max_evtc_build: $(I32 $r.MaxEvtcBuild), buffs: &[$buffs], skill: $skill, approximate: $(& $b 'Approximate'), absorbed: $(& $b 'WithAbsorbedDamageEvents'), foe_always_master: $(& $b 'FoeAlwaysMaster'), actor_always_master: $(& $b 'ActorAlwaysMaster'), spec_specific_shared: $(& $b 'SpecSpecificShared'), from_dst: $(& $b 'FromDst'), counter: $(& $b 'IsCounter'), checkers: $($r.Checkers), early_exit: $($r.EarlyExit), adjuster: $(if ($r.GainAdjuster -eq '1') { 'true' } else { 'false' }), icon: $(Rust-Str $r.Icon) },`n")
+    [void]$sb.Append("    DamageModifierDef { list: $(Rust-Str $r.List), kind: ModKind::$($r.Kind), id: $($r.Id), name: $(Rust-Str $r.Name), damage_source: DamageSource::$($r.DamageSource), gain_per_stack: $(F64 $r.GainPerStack), src_type: DamageType::$($r.SrcType), compare_type: DamageType::$($r.CompareType), sources: &[$src], gain: Gain::$($gc[0]), gain_param: $param, mode: Mode::$(Mode-Name $r.Mode), min_build: $(U64 $r.MinBuild), max_build: $(U64 $r.MaxBuild), min_evtc_build: $(I32 $r.MinEvtcBuild), max_evtc_build: $(I32 $r.MaxEvtcBuild), buffs: &[$buffs], source_buffs: &[$sourceBuffs], source_absence: $sourceAbsence, multi: $(if ($r.Tracker -eq 'BuffsTrackerMulti') { 'true' } else { 'false' }), skill: $skill, approximate: $(& $b 'Approximate'), absorbed: $(& $b 'WithAbsorbedDamageEvents'), foe_always_master: $(& $b 'FoeAlwaysMaster'), actor_always_master: $(& $b 'ActorAlwaysMaster'), spec_specific_shared: $(& $b 'SpecSpecificShared'), from_dst: $(& $b 'FromDst'), from_src: $(& $b 'FromSrc'), counter: $(& $b 'IsCounter'), checkers: $($r.Checkers), early_exit: $($r.EarlyExit), adjuster: $(if ($r.GainAdjuster -eq '1') { 'true' } else { 'false' }), icon: $(Rust-Str $r.Icon) },`n")
 }
 [void]$sb.Append("];`n")
 Write-File (Join-Path $Out 'damage_modifiers.rs') $sb
