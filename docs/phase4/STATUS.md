@@ -1,15 +1,15 @@
 # Phase 4: Datenextraktor, Stand
 
-Stand 2026-11-23, Branch `phase1-ingest`. Crate: `rust/ei-data`. Nichts in `rust/ei-data/src/generated` ist von Hand geschrieben.
+Stand 2026-11-30, Branch `phase1-ingest`. Crates: `rust/ei-data`, `rust/ei-api`. Nichts in `rust/ei-data/src/generated` ist von Hand geschrieben.
 
 | Nr. | Arbeitspaket | Stand |
 | --- | --- | --- |
 | 4.1 | IDs/GUIDs nach Rust-Konstanten | **erledigt**: `tools/gen/Gen-Ids.ps1` |
 | 4.2 | Buffs | **erledigt**: C#-Dump per Reflection, `tools/gen/Gen-Buffs.ps1` |
-| 4.3 | Mechaniken | nicht begonnen |
-| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | nicht begonnen |
-| 4.5 | API-Daten als `rkyv` | nicht begonnen |
-| 4.6 | CI-Drift-Pruefung | nicht begonnen |
+| 4.3 | Mechaniken | **erledigt in Phase 7**: `docs/phase7/mechanics.tsv` mit `tools/gen/Gen-Mechanics.ps1`, die Bedingungen sind als Rust-Code portiert (`docs/phase7/MECHANICS.md`) |
+| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | **deklarativer Teil erledigt**: `tools/gen/Gen-Rules.ps1`; die Delegaten sind nicht extrahiert, siehe unten |
+| 4.5 | API-Daten als `rkyv` | **erledigt und gemessen**: Crate `ei-api`, siehe unten |
+| 4.6 | CI-Drift-Pruefung | **Job geschrieben, auf GitHub noch nie gelaufen**: `.github/workflows/data-drift.yml` |
 
 ## 4.1 IDs und GUIDs
 
@@ -35,6 +35,41 @@ Gegenprobe: Der Quelltext enthaelt 2.378 nicht auskommentierte Zeilen mit `new B
 
 Nicht enthalten: Buffs, die erst zur Laufzeit erzeugt werden (`CreateCustomBuff`), und die Filterung nach Log (`Available(combatData)`, `GetCurrentBuffs`); diese Logik gehoert in Phase 5.
 
-## Warum 4.3 und 4.4 nicht auf dieselbe Weise gehen
+## Warum Mechaniken und Modifikatoren nicht wie Buffs gehen
 
-Mechaniken und Schadensmodifikatoren bestehen zu einem grossen Teil aus Delegaten (Bedingungen, Filter, Berechnungen). Delegaten lassen sich nicht als Daten extrahieren, sie muessen als Code portiert werden. Extrahierbar waeren nur die deklarativen Felder (Name, ID, Typ, Build-Bereich). Das lohnt sich erst zusammen mit der Auswertung (Phase 5 und 6) und ist deshalb zurueckgestellt.
+Mechaniken und Schadensmodifikatoren bestehen zu einem großen Teil aus Delegaten (Bedingungen, Filter, Berechnungen). Delegaten lassen sich nicht als Daten extrahieren, sie müssen als Code portiert werden; extrahierbar ist nur der deklarative Teil.
+
+## 4.4 Schadensmodifikatoren und Instant-Cast-Finder
+
+`GW2EIParserReference --dump-data docs/phase4` (`RuleDump.cs`) liest alle statischen Listen per Reflection (`OutgoingDamageModifiers`, `IncomingDamageModifiers`, `InstantCastFinder`) und schreibt `damage-modifiers.tsv` (987 Zeilen) und `instant-cast-finders.tsv` (663 Zeilen). `Gen-Rules.ps1` erzeugt daraus `DAMAGE_MODIFIERS` und `INSTANT_CASTS` in `rust/ei-data`. Der Quelltext hat rund 1.004 Konstruktoraufrufe für Modifikatoren; die Differenz zu 987 ist nicht geklärt (der Dump liest nur, was in den statischen Listen steht, und zählt jedes Objekt einmal).
+
+Extrahiert sind Name, ID, Quelle, Schadensart, Gewinn je Stapel samt Berechnungsart (mit Parameter), Buff-IDs, Skill, Modus, Build-Bereiche, Flags und Icon; bei den Findern Skill, Ursprung, Abklingzeit, Zeitversatz, Waffentausch, Build-Bereiche und der gesuchte Datensatz (Buff, Schadens-Skill, Effekt- oder Marker-GUID, Minion, Geschoss).
+
+**Nicht extrahierbar sind die Delegaten**, und sie sind der größte Teil der Logik. Die Tabellen zählen sie, damit der Rust-Code weiß, welche Einträge Code brauchen:
+
+| Tabelle | Einträge | rein deklarativ | mit Delegat |
+| --- | ---: | ---: | ---: |
+| Schadensmodifikatoren | 987 | 745 | 242 (Schadensprüfer, Früh-Ausstieg oder Gewinn-Anpasser) |
+| Instant-Cast-Finder | 663 | 114 | 549 (Prüfer oder Aktivierungsbedingung) |
+
+Die Auswertung selbst (Buff-Verlauf am Schadensereignis, Prüfer) ist **nicht portiert**; der Core berechnet weder `damageModifiers` noch die zusätzlichen Zauber der Finder. Das ist der nächste Schritt nach dieser Extraktion.
+
+Grenzen: Gain-Berechner haben nur die Parameter, die als primitive Felder stehen (`ExpectedStacks`, `Cap`, `ConstantGain`). Die 7 Ingenieur-Kit-Finder haben keinen Datensatz in der Tabelle, ihre Zustandsmaschine ist Code. `Available` und `Keep` (nach Build, Modus und Log) sind Laufzeitlogik und noch nicht portiert.
+
+## 4.5 API-Daten als rkyv
+
+Crate `rust/ei-api`: `build.rs` liest `SkillList.json` und `TraitList.json` aus dem Content-Ordner des C#-Parsers (12,7 MB), behält die Felder, die der Parser liest (`Skill`, `Trait`; dazu die vorberechneten Flags `can_heal`, `not_auto_attack`, `tethered_ally` aus `SkillItem`), sortiert nach ID und schreibt ein `rkyv`-Archiv (1,2 MB), das ins Programm eingebettet wird. `Api::open` prüft es einmal und liest es dann ohne Kopie; die Suche ist eine Binärsuche.
+
+Messung (`cargo run --release -p ei-api --example startup -- <Content> 21`, Median von 21 Läufen, dieser Rechner):
+
+| Schritt | Zeit |
+| --- | ---: |
+| Beide JSON-Dateien lesen und in Records mit denselben Feldern parsen (`serde_json`) | 18,9 ms |
+| Archiv öffnen (geprüft) | 0,26 ms |
+| 100.000 Suchen | 1,3 ms |
+
+Das ist etwa der Faktor 70, absolut aber nur rund 19 ms je Start. Der Core liest bisher nur `MapList.json` und `SpecList.json` (345 KB, nicht gepackt); `ei-api` ist noch von keinem anderen Teil eingebunden, weil die JSON-Ausgabe (Skill- und Buff-Karten) fehlt. Die Auswahl der Felder ist nur durch Tests und die Zähler (4.772 Skills, 999 Traits) belegt, nicht gegen C#-Ausgaben.
+
+## 4.6 Drift-Prüfung
+
+`.github/workflows/data-drift.yml` führt den Dump und alle Generatoren aus und bricht ab, wenn `docs/phase4` oder `rust/ei-data` danach vom Eingecheckten abweichen. Er läuft bei Änderungen am C#-Quelltext, am Extraktor und an den Generatoren sowie wöchentlich. Lokal ist die gleiche Abfolge ohne Abweichung gelaufen (keine geänderten Dateien). Auf GitHub ist der Job **noch nie gelaufen**; ob die Zeilenenden auf `windows-latest` gleich bleiben, ist nicht geprüft.
