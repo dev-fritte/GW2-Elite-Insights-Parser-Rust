@@ -817,7 +817,8 @@ fn effect_records_tracked(kept: &Kept) -> Vec<(Effect, u32)> {
     let guids: HashMap<u32, [u8; 16]> = kept
         .events
         .iter()
-        .filter(|e| e.state_change == sc::ID_TO_GUID)
+        // only the effect content (`ContentLocal.Effect`), the ids of skills and markers collide
+        .filter(|e| e.state_change == sc::ID_TO_GUID && e.overstack_value.to_le_bytes()[0] == 0)
         .map(|e| (e.skill_id, crate::encounter::record_guid(e)))
         .collect();
     let redirect = |a: u64| *kept.agent_redirection.get(&a).unwrap_or(&a);
