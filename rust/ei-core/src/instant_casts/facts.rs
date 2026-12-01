@@ -1,0 +1,314 @@
+#![allow(dead_code)]
+//! What the instant cast finders and their checkers look at: the records of the log by kind, in
+//! the order of the log, with the time offset of the encounter applied. These are the lookups
+//! `CombatData` offers (`HasGainedBuff`, `HasLostBuff`, `HasRelatedHit`, `IsCasting`, ...).
+
+use std::collections::HashMap;
+
+use crate::buff_events::LogContext;
+use crate::generated::state_change as sc;
+use crate::mechanics::Effect;
+use crate::offense::classify;
+use crate::players::Player;
+
+/// `ServerDelayConstant`.
+pub(super) const SERVER_DELAY: i64 = 10;
+
+/// An effect: time, creator, agent it is around and position.
+pub(super) type EffectRow = (i64, u64, Option<u64>, [f32; 3]);
+
+/// A buff apply or remove record.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct BuffRec {
+    pub time: i64,
+    /// The agent that caused the apply or remove.
+    pub by: u64,
+    /// The agent that gains or loses the buff.
+    pub to: u64,
+    /// `AppliedDuration` of an apply, `RemovedDuration` of a remove.
+    pub duration: i64,
+    /// `RemovedStacks` of a remove all.
+    pub stacks: i32,
+    /// An apply of the initial buffs at the start of the log.
+    pub initial: bool,
+}
+
+/// A damage record that has a health value.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct HitRec {
+    pub time: i64,
+    pub from: u64,
+    pub to: u64,
+}
+
+/// An animated cast (`AnimatedCastEvent`): start and end.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CastRec {
+    pub time: i64,
+    pub end: i64,
+    pub caster: u64,
+    pub target: u64,
+}
+
+/// A missile that was created.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct MissileRec {
+    pub time: i64,
+    pub src: u64,
+    pub target: u64,
+}
+
+/// The records of the log the finders look at.
+pub(super) struct Facts<'a> {
+    pub specs: HashMap<u64, &'a str>,
+    pub masters: &'a HashMap<u64, u64>,
+    pub species: &'a HashMap<u64, u32>,
+    /// The spawns of agents (agent, time), in the order of the log.
+    pub spawns: Vec<(u64, i64)>,
+    pub effects: HashMap<[u8; 16], Vec<EffectRow>>,
+    /// Buff applies by buff id (without extensions).
+    pub gains: HashMap<i64, Vec<BuffRec>>,
+    /// Remove all records by buff id.
+    pub losses: HashMap<i64, Vec<BuffRec>>,
+    /// Remove all and remove single records by buff id.
+    pub stack_losses: HashMap<i64, Vec<BuffRec>>,
+    pub hits: HashMap<i64, Vec<HitRec>>,
+    pub breakbar_hits: HashMap<i64, Vec<HitRec>>,
+    pub casts: HashMap<i64, Vec<CastRec>>,
+    pub missiles: HashMap<i64, Vec<MissileRec>>,
+    /// The weapon swaps of an agent: time.
+    pub swaps: HashMap<u64, Vec<i64>>,
+    /// Minions that spawned: (species, master, time).
+    pub minion_spawns: Vec<(u32, u64, i64)>,
+}
+
+impl<'a> Facts<'a> {
+    pub(super) fn new(
+        ctx: &LogContext<'a>,
+        players: &'a [Player],
+        effects: &[Effect],
+        species: &'a HashMap<u64, u32>,
+    ) -> Self {
+        let kept = ctx.kept;
+        let redirect = |a: u64| *kept.agent_redirection.get(&a).unwrap_or(&a);
+        let offset = ctx.time_offset;
+        let mut effect_map: HashMap<[u8; 16], Vec<EffectRow>> = HashMap::new();
+        for f in effects {
+            effect_map.entry(f.guid).or_default().push((
+                f.time - offset,
+                f.src,
+                f.dst,
+                f.position.unwrap_or([0.0; 3]),
+            ));
+        }
+        let mut facts = Self {
+            specs: players
+                .iter()
+                .map(|p| (p.address, p.profession.as_str()))
+                .collect(),
+            masters: &kept.minions,
+            species,
+            spawns: Vec::new(),
+            effects: effect_map,
+            gains: HashMap::new(),
+            losses: HashMap::new(),
+            stack_losses: HashMap::new(),
+            hits: HashMap::new(),
+            breakbar_hits: HashMap::new(),
+            casts: HashMap::new(),
+            missiles: HashMap::new(),
+            swaps: HashMap::new(),
+            minion_spawns: Vec::new(),
+        };
+        for e in &kept.events {
+            let id = i64::from(e.skill_id);
+            let time = e.time - offset;
+            let src = if e.src_agent == 0 {
+                0
+            } else {
+                redirect(e.src_agent)
+            };
+            let dst = if e.dst_agent == 0 {
+                0
+            } else {
+                redirect(e.dst_agent)
+            };
+            match e.state_change {
+                sc::SPAWN if e.src_agent != 0 => facts.spawns.push((src, time)),
+                sc::WEAPON_SWAP if e.src_agent != 0 => {
+                    facts.swaps.entry(src).or_default().push(time);
+                }
+                sc::BUFF_APPLY | sc::BUFF_INITIAL if e.dst_agent != 0 => {
+                    facts.gains.entry(id).or_default().push(BuffRec {
+                        time,
+                        by: src,
+                        to: dst,
+                        duration: i64::from(e.value),
+                        stacks: 0,
+                        initial: e.state_change == sc::BUFF_INITIAL,
+                    });
+                }
+                // a remove has the agent that loses the buff as its source
+                sc::BUFF_REMOVE_ALL | sc::BUFF_REMOVE_SINGLE if e.src_agent != 0 => {
+                    let rec = BuffRec {
+                        time,
+                        by: dst,
+                        to: src,
+                        duration: i64::from(e.value),
+                        stacks: i32::from(e.result),
+                        initial: false,
+                    };
+                    facts.stack_losses.entry(id).or_default().push(rec);
+                    if e.state_change == sc::BUFF_REMOVE_ALL {
+                        facts.losses.entry(id).or_default().push(rec);
+                    }
+                }
+                sc::COMBAT if e.src_agent != 0 && e.iff != 0 => {
+                    if e.result == 10 {
+                        facts.breakbar_hits.entry(id).or_default().push(HitRec {
+                            time,
+                            from: src,
+                            to: dst,
+                        });
+                    } else if classify(e).is_some_and(|ev| !ev.no_damage) {
+                        facts.hits.entry(id).or_default().push(HitRec {
+                            time,
+                            from: src,
+                            to: dst,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        facts
+    }
+
+    pub(super) fn spec_of(&self, agent: u64) -> &str {
+        self.specs.get(&agent).copied().unwrap_or("")
+    }
+
+    /// `AgentItem.GetFinalMaster`.
+    pub(super) fn final_master(&self, mut agent: u64) -> u64 {
+        // minions of minions end at the player; the loop guards against cycles
+        for _ in 0..8 {
+            match self.masters.get(&agent) {
+                Some(&master) if master != agent => agent = master,
+                _ => break,
+            }
+        }
+        agent
+    }
+
+    /// `AgentItem.IsSpecies`.
+    pub(super) fn is_species(&self, agent: u64, species: u32) -> bool {
+        self.species.get(&agent) == Some(&species)
+    }
+
+    /// `CombatData.HasGainedBuff`.
+    pub(super) fn has_gained_buff(&self, buff: i64, agent: u64, time: i64, epsilon: i64) -> bool {
+        self.gains.get(&buff).is_some_and(|l| {
+            l.iter()
+                .any(|g| g.to == agent && (time - g.time).abs() < epsilon)
+        })
+    }
+
+    /// `HasGainedBuff` with a source agent.
+    pub(super) fn has_gained_buff_from(
+        &self,
+        buff: i64,
+        agent: u64,
+        time: i64,
+        source: u64,
+        epsilon: i64,
+    ) -> bool {
+        self.gains.get(&buff).is_some_and(|l| {
+            l.iter()
+                .any(|g| g.to == agent && g.by == source && (time - g.time).abs() < epsilon)
+        })
+    }
+
+    /// `HasGainedBuff` with an applied duration.
+    pub(super) fn has_gained_buff_for(
+        &self,
+        buff: i64,
+        agent: u64,
+        time: i64,
+        duration: i64,
+        epsilon: i64,
+    ) -> bool {
+        self.gains.get(&buff).is_some_and(|l| {
+            l.iter().any(|g| {
+                g.to == agent
+                    && (time - g.time).abs() < epsilon
+                    && (g.duration - duration).abs() < epsilon
+            })
+        })
+    }
+
+    /// `CombatData.HasLostBuff` (remove all).
+    pub(super) fn has_lost_buff(&self, buff: i64, agent: u64, time: i64, epsilon: i64) -> bool {
+        self.losses.get(&buff).is_some_and(|l| {
+            l.iter()
+                .any(|g| g.to == agent && (time - g.time).abs() < epsilon)
+        })
+    }
+
+    /// `CombatData.HasLostBuffStack` (remove single or all).
+    pub(super) fn has_lost_buff_stack(
+        &self,
+        buff: i64,
+        agent: u64,
+        time: i64,
+        epsilon: i64,
+    ) -> bool {
+        self.stack_losses.get(&buff).is_some_and(|l| {
+            l.iter()
+                .any(|g| g.to == agent && (time - g.time).abs() < epsilon)
+        })
+    }
+
+    /// `CombatData.HasRelatedHit`.
+    pub(super) fn has_related_hit(&self, skill: i64, agent: u64, time: i64, epsilon: i64) -> bool {
+        self.hits.get(&skill).is_some_and(|l| {
+            l.iter()
+                .any(|h| h.from == agent && (time - h.time).abs() < epsilon)
+        })
+    }
+
+    /// `CombatData.IsCasting`.
+    pub(super) fn is_casting(&self, skill: i64, agent: u64, time: i64, epsilon: i64) -> bool {
+        self.casts.get(&skill).is_some_and(|l| {
+            l.iter()
+                .any(|c| c.caster == agent && time >= c.time - epsilon && c.end + epsilon >= time)
+        })
+    }
+
+    /// `CombatData.HasRelatedEffect`: an effect of the agent.
+    pub(super) fn has_related_effect(
+        &self,
+        guid: &[u8; 16],
+        agent: u64,
+        time: i64,
+        epsilon: i64,
+    ) -> bool {
+        self.effects.get(guid).is_some_and(|l| {
+            l.iter()
+                .any(|e| e.1 == agent && (time - e.0).abs() < epsilon)
+        })
+    }
+
+    /// `CombatData.HasRelatedEffectDst`: an effect around the agent.
+    pub(super) fn has_related_effect_dst(
+        &self,
+        guid: &[u8; 16],
+        agent: u64,
+        time: i64,
+        epsilon: i64,
+    ) -> bool {
+        self.effects.get(guid).is_some_and(|l| {
+            l.iter()
+                .any(|e| e.2 == Some(agent) && (time - e.0).abs() < epsilon)
+        })
+    }
+}
