@@ -10,6 +10,7 @@ mod necromancer;
 mod ranger;
 mod revenant;
 mod thief;
+mod warrior;
 
 use ei_data::instant_casts::InstantCastDef;
 
@@ -31,6 +32,7 @@ fn rule(def: &InstantCastDef) -> Option<Rule> {
         "RangerHelper" => ranger::rule(def),
         "ConduitHelper" | "RevenantHelper" => revenant::rule(def),
         "ThiefHelper" => thief::rule(def),
+        "BerserkerHelper" | "BladeswornHelper" => warrior::rule(def),
         _ => None,
     }
 }
