@@ -77,30 +77,24 @@ fn base_profession(spec: &str) -> &str {
 
 /// Whether the rules of a finder are all known (see the module documentation).
 fn supported(def: &InstantCastDef) -> bool {
-    let kind_known = matches!(
-        (def.kind, def.trigger),
-        (
-            FinderKind::BuffGainCastFinder
-                | FinderKind::BuffGiveCastFinder
-                | FinderKind::BuffLossCastFinder,
-            Trigger::Buff(_)
-        ) | (FinderKind::DamageCastFinder, Trigger::Damage(_))
-            | (
-                FinderKind::EffectCastFinder
-                    | FinderKind::EffectCastFinderByDst
-                    | FinderKind::BandTogetherCastFinder,
-                Trigger::Effect(_)
-            )
-            | (
-                FinderKind::MinionCommandCastFinder,
-                Trigger::BuffOfSpecies(..)
-            )
-            | (
-                FinderKind::MinionSpawnCastFinder,
-                Trigger::Species(_) | Trigger::SpeciesList(_)
-            )
-            | (FinderKind::MinionCastCastFinder, Trigger::MinionSkill(_))
-    );
+    let kind_known = match def.kind {
+        FinderKind::BuffGainCastFinder
+        | FinderKind::BuffGiveCastFinder
+        | FinderKind::BuffLossCastFinder => matches!(def.trigger, Trigger::Buff(_)),
+        FinderKind::DamageCastFinder | FinderKind::BreakbarDamageCastFinder => {
+            matches!(def.trigger, Trigger::Damage(_))
+        }
+        FinderKind::EffectCastFinder
+        | FinderKind::EffectCastFinderByDst
+        | FinderKind::BandTogetherCastFinder => matches!(def.trigger, Trigger::Effect(_)),
+        FinderKind::MinionCommandCastFinder => matches!(def.trigger, Trigger::BuffOfSpecies(..)),
+        FinderKind::MinionSpawnCastFinder => {
+            matches!(def.trigger, Trigger::Species(_) | Trigger::SpeciesList(_))
+        }
+        FinderKind::MinionCastCastFinder => matches!(def.trigger, Trigger::MinionSkill(_)),
+        FinderKind::MissileCastFinder => matches!(def.trigger, Trigger::Missile(_)),
+        _ => false,
+    };
     kind_known
         && def.species_redirect == 0
         && (!def.checks.contains(&Check::Other) || custom::ported(def))
@@ -355,6 +349,26 @@ fn records_of(def: &InstantCastDef, facts: &Facts<'_>) -> Vec<(usize, Source)> {
                         s.duration = g.duration;
                         (i, s)
                     })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        (FinderKind::MissileCastFinder, Trigger::Missile(m)) => facts
+            .missiles
+            .get(&m)
+            .map(|l| {
+                l.iter()
+                    .enumerate()
+                    .map(|(i, r)| (i, Source::new(r.time, r.src, r.src)))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        (FinderKind::BreakbarDamageCastFinder, Trigger::Damage(d)) => facts
+            .breakbar_hits
+            .get(&d)
+            .map(|l| {
+                l.iter()
+                    .enumerate()
+                    .map(|(i, h)| (i, Source::new(h.time, h.from, h.from)))
                     .collect()
             })
             .unwrap_or_default(),

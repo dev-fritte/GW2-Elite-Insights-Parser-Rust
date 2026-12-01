@@ -135,6 +135,13 @@ impl<'a> Facts<'a> {
             };
             match e.state_change {
                 sc::SPAWN if e.src_agent != 0 => facts.spawns.push((src, time)),
+                sc::MISSILE_CREATE if e.src_agent != 0 => {
+                    facts.missiles.entry(id).or_default().push(MissileRec {
+                        time,
+                        src,
+                        target: 0,
+                    });
+                }
                 sc::WEAPON_SWAP if e.src_agent != 0 => {
                     facts.swaps.entry(src).or_default().push(time);
                 }
