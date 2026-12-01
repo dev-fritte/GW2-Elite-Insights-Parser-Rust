@@ -57,6 +57,14 @@ impl From<KeepError> for AnalysisError {
     }
 }
 
+/// The squad players of a log with the specialisation and subgroup of their enter combat records.
+fn log_players(evtc: &Evtc<'_>, kept: &Kept, specs: &crate::spec::SpecList) -> Vec<Player> {
+    let mut players = find_players(evtc.agents(), kept, specs, false);
+    let offset = crate::encounter::log_offset(kept, evtc.agents()).unwrap_or(0);
+    crate::players::update_spec_and_group(&mut players, evtc.agents(), kept, specs, offset);
+    players
+}
+
 /// Analyses the bytes of an (already decompressed) EVTC log.
 ///
 /// # Errors
@@ -71,7 +79,7 @@ pub fn analyze(data: &[u8], api: &Api) -> Result<Analysis, AnalysisError> {
         header.build(),
         KeepSettings::default(),
     )?;
-    let players = find_players(evtc.agents(), &kept, &api.specs, false);
+    let players = log_players(&evtc, &kept, &api.specs);
     Ok(Analysis {
         metadata: extract(&kept, Some(&api.maps)),
         players,
@@ -168,7 +176,7 @@ pub fn analyze_buffs(
         header.build(),
         KeepSettings::default(),
     )?;
-    let players = find_players(evtc.agents(), &kept, &api.specs, false);
+    let players = log_players(&evtc, &kept, &api.specs);
     let timing = timing.unwrap_or_else(|| core_timing(&kept, &evtc, &players));
     let ctx = crate::buff_events::LogContext {
         kept: &kept,
@@ -326,7 +334,7 @@ pub fn analyze_damage(
         KeepSettings::default(),
     )?;
     crate::encounter::resolve_orphans(&mut kept);
-    let players = find_players(evtc.agents(), &kept, &api.specs, false);
+    let players = log_players(&evtc, &kept, &api.specs);
     let player_addresses: Vec<u64> = players.iter().map(|p| p.address).collect();
     crate::special::process(&mut kept, &player_addresses, evtc.agents());
     // the insect swarms of the bandit trio and of Matthias

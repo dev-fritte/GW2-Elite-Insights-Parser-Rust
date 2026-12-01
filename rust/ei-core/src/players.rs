@@ -130,6 +130,64 @@ pub fn find_players(
     players
 }
 
+/// `LogLogic.UpdatePlayersSpecAndGroup` for logs that are neither instance nor WvW logs: the
+/// specialisation and the subgroup of a player come from the enter combat record near the start of
+/// the log (the last one up to 5 s after the start), or from the first one if the player appears
+/// later. Times are relative to the encounter start (`offset`).
+pub fn update_spec_and_group(
+    players: &mut [Player],
+    agents: AgentTable<'_>,
+    kept: &Kept,
+    specs: &SpecList,
+    offset: i64,
+) {
+    let spans = crate::encounter::spans(kept);
+    let redirect = |address: u64| *kept.agent_redirection.get(&address).unwrap_or(&address);
+    let threshold = 5000;
+    for player in players.iter_mut() {
+        // all agents of the account (the duplicates are regrouped into one)
+        let addresses: Vec<u64> = agents
+            .iter()
+            .filter(|a| agent_kind(*a) == AgentKind::Player)
+            .filter(|a| {
+                name_parts(*a)
+                    .get(1)
+                    .is_some_and(|n| n.trim_start_matches(':') == player.account)
+            })
+            .map(|a| a.address())
+            .collect();
+        let first_aware = addresses
+            .iter()
+            .filter_map(|a| spans.get(a).map(|s| s.0))
+            .min()
+            .unwrap_or(0)
+            - offset;
+        let enters = kept
+            .events
+            .iter()
+            .filter(|e| e.state_change == crate::generated::state_change::ENTER_COMBAT)
+            .filter(|e| addresses.contains(&redirect(e.src_agent)))
+            .filter(|e| e.dst_agent != 0)
+            .map(|e| {
+                (
+                    e.time - offset,
+                    specs.spec_name(e.value.cast_unsigned(), e.buff_dmg.cast_unsigned()),
+                    i32::try_from(e.dst_agent).unwrap_or(0),
+                )
+            })
+            .filter(|(_, spec, _)| *spec != crate::spec::UNKNOWN_SPEC);
+        let chosen = if first_aware > threshold {
+            enters.into_iter().next()
+        } else {
+            enters.filter(|(time, _, _)| *time <= threshold).last()
+        };
+        if let Some((_, spec, group)) = chosen {
+            player.profession = spec.to_owned();
+            player.group = group;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

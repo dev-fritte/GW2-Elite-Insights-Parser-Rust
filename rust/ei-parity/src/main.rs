@@ -450,12 +450,14 @@ fn compare_players(
     s.compared += 1;
     if a != b {
         s.mismatches += 1;
-        let missing = b.iter().filter(|k| !a.contains(k)).count();
-        let extra = a.iter().filter(|k| !b.contains(k)).count();
+        let missing: Vec<&String> = b.iter().filter(|k| !a.contains(k)).collect();
+        let extra: Vec<&String> = a.iter().filter(|k| !b.contains(k)).collect();
         s.examples.push(format!(
-            "{label}: rust has {} players, reference {}; {missing} reference players missing, {extra} extra",
+            "{label}: rust has {} players, reference {}; {} reference players missing {missing:?}, {} extra {extra:?}",
             a.len(),
-            b.len()
+            b.len(),
+            missing.len(),
+            extra.len()
         ));
     }
 }
