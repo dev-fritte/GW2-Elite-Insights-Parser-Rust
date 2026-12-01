@@ -14,8 +14,9 @@ use crate::players::Player;
 /// `ServerDelayConstant`.
 pub(super) const SERVER_DELAY: i64 = 10;
 
-/// An effect: time, creator, agent it is around and position.
-pub(super) type EffectRow = (i64, u64, Option<u64>, [f32; 3]);
+/// An effect: time, creator, agent it is around, position and the time it ends (if an end record
+/// says so).
+pub(super) type EffectRow = (i64, u64, Option<u64>, [f32; 3], Option<i64>);
 
 /// A buff apply or remove record.
 #[derive(Debug, Clone, Copy)]
@@ -96,6 +97,8 @@ pub(super) struct Facts<'a> {
     pub heals: HashMap<i64, Vec<ExtRec>>,
     /// The barrier records of the extension by skill.
     pub barriers: HashMap<i64, Vec<ExtRec>>,
+    /// The positions of minions (x and y) in the order of the log.
+    pub positions: HashMap<u64, Vec<(i64, [f32; 2])>>,
     /// The weapon swaps of an agent: time and the set swapped to.
     pub swaps: HashMap<u64, Vec<(i64, i32)>>,
     /// The animated casts of an agent in the order of time: time and skill.
@@ -127,6 +130,7 @@ impl<'a> Facts<'a> {
                 f.src,
                 f.dst,
                 f.position.unwrap_or([0.0; 3]),
+                f.end.map(|t| t - offset),
             ));
         }
         let mut facts = Self {
@@ -151,6 +155,7 @@ impl<'a> Facts<'a> {
             heals: HashMap::new(),
             barriers: HashMap::new(),
             swaps: HashMap::new(),
+            positions: HashMap::new(),
             casts_by_agent: HashMap::new(),
             minion_spawns: Vec::new(),
         };
@@ -198,6 +203,12 @@ impl<'a> Facts<'a> {
                             .or_default()
                             .push(ext_rec(e, time, src));
                     }
+                }
+                sc::POSITION if e.src_agent != 0 && facts.masters.contains_key(&src) => {
+                    // x and y are the two floats of the destination field
+                    let x = f32::from_bits((e.dst_agent & 0xFFFF_FFFF) as u32);
+                    let y = f32::from_bits((e.dst_agent >> 32) as u32);
+                    facts.positions.entry(src).or_default().push((time, [x, y]));
                 }
                 sc::MISSILE_CREATE if e.src_agent != 0 => {
                     facts.missiles.entry(id).or_default().push(MissileRec {

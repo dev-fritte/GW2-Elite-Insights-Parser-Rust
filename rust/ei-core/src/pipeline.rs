@@ -531,7 +531,7 @@ pub fn analyze_damage(
     let instant_casts = crate::instant_casts::compute(
         &ctx,
         &mechanic_players,
-        &crate::mechanics::effect_records(&kept),
+        &crate::mechanics::effect_records_with_ends(&kept),
         &evtc
             .agents()
             .iter()
