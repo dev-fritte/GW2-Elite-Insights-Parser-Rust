@@ -4,6 +4,7 @@
 
 mod elementalist;
 mod engineer;
+mod guardian;
 
 use ei_data::instant_casts::InstantCastDef;
 
@@ -19,6 +20,7 @@ fn rule(def: &InstantCastDef) -> Option<Rule> {
     match owner {
         "CatalystHelper" | "ElementalistHelper" => elementalist::rule(def),
         "EngineerHelper" | "MechanistHelper" => engineer::rule(def),
+        "GuardianHelper" | "FirebrandHelper" => guardian::rule(def),
         _ => None,
     }
 }
