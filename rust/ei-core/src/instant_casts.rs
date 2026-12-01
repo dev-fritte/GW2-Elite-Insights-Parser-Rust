@@ -223,6 +223,16 @@ impl Facts<'_> {
         Some(self.caster(def, key))
     }
 
+    /// The agent `GetOtherAgent` of the finder gives for another effect.
+    fn other_agent(&self, def: &InstantCastDef, other: &EffectRow) -> Option<u64> {
+        let key = if def.kind == FinderKind::EffectCastFinderByDst {
+            other.1
+        } else {
+            other.2?
+        };
+        Some(self.caster(def, key))
+    }
+
     fn check(&self, def: &InstantCastDef, check: &Check, record: &Source, index: usize) -> bool {
         let spec_is = |agent: u64, spec: &str| self.spec_of(agent) == spec;
         let base_is = |agent: u64, spec: &str| base_profession(self.spec_of(agent)) == spec;
@@ -272,6 +282,34 @@ impl Facts<'_> {
                             < 1e-6
                 })
             }),
+            Check::SecondaryInvertedSrc {
+                effect,
+                offset,
+                epsilon,
+            } => self.effects.get(&effect).is_some_and(|list| {
+                let me = self.caster(def, record.key);
+                list.iter().enumerate().any(|(i, other)| {
+                    !is_self(effect, i)
+                        && self.other_agent(def, other) == Some(me)
+                        && (record.time + offset - other.0).abs() < epsilon
+                })
+            }),
+            Check::NoSecondarySameSrcInvertedType {
+                effect,
+                offset,
+                epsilon,
+            } => self.effects.get(&effect).is_none_or(|list| {
+                let me = self.caster(def, record.key);
+                !list.iter().enumerate().any(|(i, other)| {
+                    !is_self(effect, i)
+                        && record.around.is_some() != other.2.is_some()
+                        && self.other_key(def, other) == Some(me)
+                        && (record.time + offset - other.0).abs() < epsilon
+                })
+            }),
+            Check::BuffDuration { duration, epsilon } => {
+                (record.duration - duration).abs() < epsilon
+            }
             Check::NoAnimatedCast {
                 skill,
                 offset,

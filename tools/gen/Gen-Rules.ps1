@@ -169,6 +169,14 @@ pub enum Check {
     SecondarySameSrc { effect: [u8; 16], offset: i64, epsilon: i64 },
     /// No other effect of the same caster starts at the time and place.
     NoSecondarySameSrcSamePosition { effect: [u8; 16], offset: i64, epsilon: i64 },
+    /// Another effect around the other agent of the caster starts at the time
+    /// (`UsingSecondaryEffectInvertedSrcChecker`).
+    SecondaryInvertedSrc { effect: [u8; 16], offset: i64, epsilon: i64 },
+    /// No other effect of the other type (around an agent or not) of the same caster starts at the
+    /// time (`UsingNoSecondaryEffectSameSrcInvertedTypeChecker`).
+    NoSecondarySameSrcInvertedType { effect: [u8; 16], offset: i64, epsilon: i64 },
+    /// The buff is applied for the duration (`UsingDurationChecker` of the buff finders).
+    BuffDuration { duration: i64, epsilon: i64 },
     /// The source agent is not casting the skill at the time of the effect (`UsingNoAnimatedCastChecker`).
     NoAnimatedCast { skill: i64, offset: i64, epsilon: i64 },
     /// A delegate written inline in the C# list, or a helper this table does not know.
@@ -234,6 +242,9 @@ function Check-Code([string]$item) {
         'UsingIsAroundDstChecker' { return 'Check::IsAroundDst' }
         'UsingNotIsAroundDstChecker' { return 'Check::NotIsAroundDst' }
         'UsingSecondaryEffectSameSrcChecker' { return "Check::SecondarySameSrc { effect: [$(Guid-Bytes $kv['effect'])], offset: $($kv['timeOffset']), epsilon: $($kv['epsilon']) }" }
+        'UsingSecondaryEffectInvertedSrcChecker' { return "Check::SecondaryInvertedSrc { effect: [$(Guid-Bytes $kv['effect'])], offset: $($kv['timeOffset']), epsilon: $($kv['epsilon']) }" }
+        'UsingNoSecondaryEffectSameSrcInvertedTypeChecker' { return "Check::NoSecondarySameSrcInvertedType { effect: [$(Guid-Bytes $kv['effect'])], offset: $($kv['timeOffset']), epsilon: $($kv['epsilon']) }" }
+        'UsingDurationChecker' { if ($kv.ContainsKey('epsilon')) { return "Check::BuffDuration { duration: $($kv['duration']), epsilon: $($kv['epsilon']) }" } else { return 'Check::Other' } }
         'UsingNoAnimatedCastChecker' { return "Check::NoAnimatedCast { skill: $($kv['skillID']), offset: $($kv['timeOffset']), epsilon: $($kv['epsilon']) }" }
         '.ctor' { if ($kv.ContainsKey('baseSkillID')) { return "Check::NoAnimatedCast { skill: $($kv['baseSkillID']), offset: 0, epsilon: 10 }" } else { return 'Check::Other' } }
         'UsingNoSecondaryEffectSameSrcCheckerOnSamePosition' { return "Check::NoSecondarySameSrcSamePosition { effect: [$(Guid-Bytes $kv['effect'])], offset: $($kv['timeOffset']), epsilon: $($kv['epsilon']) }" }
