@@ -100,6 +100,9 @@ pub(super) struct Facts<'a> {
     pub swaps: HashMap<u64, Vec<(i64, i32)>>,
     /// The animated casts of an agent in the order of time: time and skill.
     pub casts_by_agent: HashMap<u64, Vec<(i64, i64)>>,
+    /// The Ventari tablets: C# gives them the species `MinionID.VentariTablet` after the effects
+    /// they create or that are around them (`RevenantHelper.ProcessGadgets`).
+    pub tablets: std::collections::HashSet<u64>,
     /// The first record of each minion (`AgentItem.FirstAware`).
     pub first_aware: HashMap<u64, i64>,
     /// Minions that spawned: (species, master, time).
@@ -140,6 +143,7 @@ impl<'a> Facts<'a> {
             stack_losses: HashMap::new(),
             single_losses: HashMap::new(),
             first_aware: HashMap::new(),
+            tablets: std::collections::HashSet::new(),
             hits: HashMap::new(),
             breakbar_hits: HashMap::new(),
             casts: HashMap::new(),
@@ -255,6 +259,20 @@ impl<'a> Facts<'a> {
                     }
                 }
                 _ => {}
+            }
+        }
+        if let Some(l) = facts
+            .effects
+            .get(&ei_data::effect_guids::REVENANT_TABLET_AUTO_HEAL)
+        {
+            facts.tablets.extend(l.iter().map(|e| e.1));
+        }
+        for guid in [
+            &ei_data::effect_guids::REVENANT_TABLET_VENTARIS_WILL,
+            &ei_data::effect_guids::REVENANT_PROTECTIVE_SOLACE,
+        ] {
+            if let Some(l) = facts.effects.get(guid) {
+                facts.tablets.extend(l.iter().filter_map(|e| e.2));
             }
         }
         facts.casts = animated_casts(ctx, players);
