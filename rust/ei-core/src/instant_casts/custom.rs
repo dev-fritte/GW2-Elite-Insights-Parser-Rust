@@ -4,6 +4,7 @@
 
 mod elementalist;
 mod engineer;
+mod generic;
 mod guardian;
 mod mesmer;
 mod necromancer;
@@ -33,6 +34,7 @@ fn rule(def: &InstantCastDef) -> Option<Rule> {
         "ConduitHelper" | "RevenantHelper" => revenant::rule(def),
         "ThiefHelper" => thief::rule(def),
         "BerserkerHelper" | "BladeswornHelper" => warrior::rule(def),
+        "ProfHelper" => generic::rule(def),
         _ => None,
     }
 }
