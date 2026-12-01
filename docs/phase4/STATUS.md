@@ -7,7 +7,7 @@ Stand 2026-11-30, Branch `phase1-ingest`. Crates: `rust/ei-data`, `rust/ei-api`.
 | 4.1 | IDs/GUIDs nach Rust-Konstanten | **erledigt**: `tools/gen/Gen-Ids.ps1` |
 | 4.2 | Buffs | **erledigt**: C#-Dump per Reflection, `tools/gen/Gen-Buffs.ps1` |
 | 4.3 | Mechaniken | **erledigt in Phase 7**: `docs/phase7/mechanics.tsv` mit `tools/gen/Gen-Mechanics.ps1`, die Bedingungen sind als Rust-Code portiert (`docs/phase7/MECHANICS.md`) |
-| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | Tabellen erledigt (`tools/gen/Gen-Rules.ps1`); Auswertung der Modifikatoren für Buffs auf Spieler und Gegner portiert (99,2 % identisch), alle 663 Instant-Cast-Finder (99,4 % der Vergleiche identisch), die Delegaten nicht, siehe unten |
+| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | Tabellen erledigt (`tools/gen/Gen-Rules.ps1`); Auswertung der Modifikatoren für Buffs auf Spieler und Gegner portiert (99,2 % identisch), alle 663 Instant-Cast-Finder (99,8 % der Vergleiche identisch), die Delegaten nicht, siehe unten |
 | 4.5 | API-Daten als `rkyv` | **erledigt und gemessen**: Crate `ei-api`, siehe unten |
 | 4.6 | CI-Drift-Pruefung | **Job geschrieben, auf GitHub noch nie gelaufen**: `.github/workflows/data-drift.yml` |
 
@@ -87,10 +87,13 @@ Messung (`ei-parity ... --damage`): Die Zauber der Länge 0 in `rotation` des C#
 | benannte Prüfer, Minions, Effekt nach Ziel | rund 344 | 3.283 | 25 |
 | Minion-Befehl und -Spawn | rund 430 | 3.384 | 18 |
 | alle Arten, Kits, Erweiterung, Inline-Prüfer, Weaver | 663 | 6.295 | 40 |
+| GUID-Tabelle nur mit Effekt-Inhalt | 663 | 6.295 | 12 |
 
-Die 40 Abweichungen (99,4 % identisch):
-- **Effekt-Datensätze fehlen im Core** (32): für die Skills 43448, 62597, 24755, 10202, -21 findet der Core keinen Effekt mit dem gesuchten GUID im Log, C# hat Casts; für die zweite Explosion der Minen (6162, 6166, -37) und Crash Down (63050) fehlt der zweite Effekt. Ursache nicht gefunden; vermutlich werden die Effekte oder ihre GUID-Zuordnung (`ID_TO_GUID`) im Core für manche Logs anders gefiltert.
-- **Zeit und Abklingzeit** (8): Ereignisse im selben Moment (Gear-Skill 9292, Skill 6154), ein Spawn der Reaper-Leichen um 2 ms (30772), Relic of the Claw (73955, ein Cast mehr in C#), Band Together (72389, drei Casts mehr im Core).
+Die fehlenden Effekte (28 der 40 Abweichungen) hatten eine einfache Ursache: `ID_TO_GUID`-Datensätze tragen im Feld `overstack_value` die Art des Inhalts (`ContentLocal`: Effekt, Marker, Skill, ...), und Ids von Skills und Markern überschrieben die der Effekte. C# legt nur Effekt-Datensätze in die Tabelle.
+
+Die 12 verbleibenden Abweichungen (99,8 % identisch):
+- **Zweite Explosion** der Minen (6162, -37): ein Cast fehlt oder ist zu viel, Effekt-Endzeiten der Minen.
+- **Zeit und Abklingzeit:** Ereignisse im selben Moment (Skills 9292, 6154), 2 ms Unterschied beim Spawn der Reaper-Leichen (30772), Relic of the Claw (73955, ein Cast mehr in C#), Band Together (72389, ein Cast mehr im Core).
 - Die Barriere-Finder der Erweiterung kommen im Korpus nicht zum Einsatz (keine Barriere-Datensätze); ihre Logik ist nach dem C#-Code geschrieben und nicht geprüft.
 
 Nicht geprüft werden kann, was der Korpus nicht enthält: Skills, die in keinem Log vorkommen, und die Finder der Erweiterung für Barriere.
