@@ -7,7 +7,7 @@ Stand 2026-11-30, Branch `phase1-ingest`. Crates: `rust/ei-data`, `rust/ei-api`.
 | 4.1 | IDs/GUIDs nach Rust-Konstanten | **erledigt**: `tools/gen/Gen-Ids.ps1` |
 | 4.2 | Buffs | **erledigt**: C#-Dump per Reflection, `tools/gen/Gen-Buffs.ps1` |
 | 4.3 | Mechaniken | **erledigt in Phase 7**: `docs/phase7/mechanics.tsv` mit `tools/gen/Gen-Mechanics.ps1`, die Bedingungen sind als Rust-Code portiert (`docs/phase7/MECHANICS.md`) |
-| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | Tabellen erledigt (`tools/gen/Gen-Rules.ps1`); Auswertung der Modifikatoren für Buffs auf Spieler und Gegner portiert (99,2 % identisch), Instant-Cast-Finder zu zwei Dritteln (rund 430 von 663), die Delegaten nicht, siehe unten |
+| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | Tabellen erledigt (`tools/gen/Gen-Rules.ps1`); Auswertung der Modifikatoren für Buffs auf Spieler und Gegner portiert (99,2 % identisch), alle 663 Instant-Cast-Finder (99,4 % der Vergleiche identisch), die Delegaten nicht, siehe unten |
 | 4.5 | API-Daten als `rkyv` | **erledigt und gemessen**: Crate `ei-api`, siehe unten |
 | 4.6 | CI-Drift-Pruefung | **Job geschrieben, auf GitHub noch nie gelaufen**: `.github/workflows/data-drift.yml` |
 
@@ -70,21 +70,30 @@ Der erste Stand hatte 214 und 196 Abweichungen. Gefunden wurden drei Ursachen im
 
 Rest: 40 der 45 Abweichungen liegen in Logs mit zusammengeführten Zielen (Deimos, Xera, McLeod, Spukende Statue), wo das Gegnerziel in C# ein anderer Agent ist als im Core (bekannter Punkt der Zielliste, Buffs auf Gegner sind dort nicht verglichen). Zwei Einträge (Ankka, Spieler Traia Seelendieb: Verderbnis, Buff 62653) berechnet der Core, das Referenz-JSON hat sie nicht; Ursache nicht gefunden. Die zwei Boon-Graphen mit Unterschied (10 ms und 2 ms) sind die bekannten Fälle der Heilungs-Logik. Die Behandlung gleicher Zeitpunkte ist gesichert: Wählt man bei einem Treffer genau auf einer Segmentgrenze stets das frühere oder das spätere Segment, steigen die Abweichungen auf über 2.900.
 
-**Instant-Cast-Finder (Stand 2026-11-30, `rust/ei-core/src/instant_casts.rs`):** portiert sind `BuffGainCastFinder`, `DamageCastFinder`, `EffectCastFinder`, `EffectCastFinderByDst`, `MinionCommandCastFinder` und `MinionSpawnCastFinder`, deren Prüfer alle von Hilfsmethoden in C# stammen und in der Tabelle stehen (`Check`: Spezialisierung oder Grundberuf von Quelle, Ziel oder Effekt-Umgebung, ein zweiter Effekt desselben Aufrufers zur selben Zeit oder am selben Ort, "Effekt ist um einen Agenten"), mit und ohne Minions (Aufrufer ist dann der letzte Meister). Der Dump benennt die Prüfer über den Namen der Methode, die das Lambda erzeugt hat, und die eingefangenen Werte (`CheckerList`, `EnableList`); inline geschriebene Lambdas (`.cctor`) bleiben `Check::Other` und damit nicht portiert. Aktiv sind die allgemeinen Finder, die der Grundberufe und die der Spezialisierungen der Spieler; sie gelten für alle Aufrufer des Logs, verglichen werden die Spieler. Die Abklingzeit rechnet je Aufrufer in Datensatzreihenfolge, die Zeit ist Ereigniszeit plus Versatz.
+**Instant-Cast-Finder (Stand 2026-12-01, `rust/ei-core/src/instant_casts.rs` mit `facts.rs`, `kits.rs` und `custom/`):** alle 663 Finder der Tabelle laufen im Core (ein Test, `every_finder_is_ported`, hält das fest).
 
-Messung (`ei-parity ... --damage`): Die Zauber der Länge 0 in `rotation` des C#-JSON (nur im Kampf, Zeit von 0 bis zur Dauer) gegen die Casts des Cores, nur für Skills, bei denen **jeder** aktive Finder portiert ist.
+Aufbau:
+- `facts.rs`: ein Index der Datensätze des Logs, den die Finder und ihre Prüfer abfragen (`CombatData.HasGainedBuff`, `HasLostBuff`, `HasLostBuffStack`, `HasRelatedHit`, `IsCasting`, `HasRelatedEffect`, `HasSpawnedMinion`): Buff-Anwendungen und -Verluste, Treffer, Breakbar-Treffer, Animationszauber (Start- und Stopp-Datensätze je Agent und Skill gepaart wie `CreateCastEvents`), Geschosse, Effekte mit Endzeit (`DynamicEndTime`), Waffentausch, Positionen der Minions, Datensätze der Heilungs-Erweiterung.
+- Arten: Buff-Gewinn, -Weitergabe und -Verlust, Schaden, Breakbar-Schaden, Effekt (auch nach Ziel und als Band-Together), Geschoss, Minion-Befehl, -Spawn und -Zauber, Heilung und Barriere der Erweiterung, Ingenieur-Kits (mit dem Zustand je Aufrufer und den Bündel-Skills aus `ei-api`).
+- Prüfer: die, die Hilfsmethoden von C# erzeugen, sind `Check`-Werte der Tabelle (Spezialisierung von Quelle, Ziel und Umgebung, zweiter Effekt desselben Aufrufers, Dauer, kein laufender Zauber); der Dump benennt sie über den Namen der Methode des Lambdas. Die 77 inline geschriebenen Prüfer sind Regeln in `custom/`, eine Datei je Beruf wie die Helfer in C#.
+- Waffentausch-Zeit (`GetTime`), Abklingzeit je Aufrufer in Datensatzreihenfolge, Zeitversatz, Minion-Meister.
+- Weaver: `Facts::rewrite_weaver` ersetzt die Attunement-Datensätze der Weaver wie `TransformWeaverAttunements` (aus der Buff-Simulation des Weavers) und entfernt die Dual-Attunements der anderen Elementalisten (`RemoveDualBuffs`).
+
+Messung (`ei-parity ... --damage`): Die Zauber der Länge 0 in `rotation` des C#-JSON (nur im Kampf) gegen die Casts des Cores, nur für Skills, bei denen jeder aktive Finder bekannt ist.
 
 | Stand | portierte Finder | verglichen (Spieler x Skill) | Abweichungen |
 | --- | ---: | ---: | ---: |
 | nur Standardprüfer | 211 | 1.882 | 4 |
-| mit benannten Prüfern, Minions, Effekt nach Ziel | rund 344 | 3.283 | 25 |
-| mit Minion-Befehl und Minion-Spawn | rund 430 | 3.384 | 18 |
+| benannte Prüfer, Minions, Effekt nach Ziel | rund 344 | 3.283 | 25 |
+| Minion-Befehl und -Spawn | rund 430 | 3.384 | 18 |
+| alle Arten, Kits, Erweiterung, Inline-Prüfer, Weaver | 663 | 6.295 | 40 |
 
-Der Minion-Befehl-Finder (`MinionCommandCastFinder`) ist ein Buff-Gewinn-Finder für den Buff 59536 beim Minion einer bestimmten Art mit Meister; Aufrufer ist der letzte Meister, die Art kommt aus der Agententabelle. Der Spawn-Finder nimmt die Spawn-Datensätze der Minions der Arten (mit Meister) in der Reihenfolge ihres ersten Auftretens, Aufrufer ist der Meister. Die Finder für Zauber der Minions (`MinionCastCastFinder`) brauchen die Animationszauber und fehlen. Die Finder der Erweiterungen (Heilung, Barriere) hängen an Daten, die der Core nicht liest; ihre Skills gelten als unbekannt (ein Barriere-Finder erklärte bei Skill 43448 die Casts, die C# trotz Effektdaten findet).
+Die 40 Abweichungen (99,4 % identisch):
+- **Effekt-Datensätze fehlen im Core** (32): für die Skills 43448, 62597, 24755, 10202, -21 findet der Core keinen Effekt mit dem gesuchten GUID im Log, C# hat Casts; für die zweite Explosion der Minen (6162, 6166, -37) und Crash Down (63050) fehlt der zweite Effekt. Ursache nicht gefunden; vermutlich werden die Effekte oder ihre GUID-Zuordnung (`ID_TO_GUID`) im Core für manche Logs anders gefiltert.
+- **Zeit und Abklingzeit** (8): Ereignisse im selben Moment (Gear-Skill 9292, Skill 6154), ein Spawn der Reaper-Leichen um 2 ms (30772), Relic of the Claw (73955, ein Cast mehr in C#), Band Together (72389, drei Casts mehr im Core).
+- Die Barriere-Finder der Erweiterung kommen im Korpus nicht zum Einsatz (keine Barriere-Datensätze); ihre Logik ist nach dem C#-Code geschrieben und nicht geprüft.
 
-Die 18 Abweichungen: 14 gehören zu vier Skills (62597, 24755, 10202 und -21), für die der Core keinen Effekt-Datensatz mit dem gesuchten GUID im Log findet, obwohl C# Casts hat; Ursache nicht gefunden. Der Rest sind Reihenfolge und Abklingzeit bei Ereignissen im selben Moment (Skill 9292 und 6154). Weaver sind ausgenommen: C# schreibt deren Attunement-Buffs in den Kampfdaten um (`TransformWeaverAttunements`), die Finder der Weaver-Liste und die der Attunement-Buffs 5575, 5580, 5585 und 5586 gelten dann als nicht portiert. Ein Fehler war lehrreich: Bei `SecondaryEffect`-Prüfern liegen der Haupt- und der zweite Effekt in verschiedenen Listen, aber an gleicher Position (gleichzeitig erzeugte Paare); der Ausschluss "nicht derselbe Effekt" darf nur in der eigenen Liste gelten.
-
-Nicht portiert: die übrigen rund 230 Finder (inline geschriebene Prüfer, Dauer-Prüfer, Prüfer auf laufende Animationszauber; Minion-Zauber-, Marker-, Geschoss-, Heilungs- und Barriere-Finder; Waffentausch-Zeit; Ingenieur-Kits), die von Hand geschriebenen Cast-Berechnungen in `EICastParse` (Effekt-/Buff-Casts einzelner Spezialisierungen) und die Finder der Encounter-Logik. Die Animationszauber selbst (Aktivierungs-Datensätze) fehlen im Core, deshalb gibt es keine vollständige Rotation.
+Nicht geprüft werden kann, was der Korpus nicht enthält: Skills, die in keinem Log vorkommen, und die Finder der Erweiterung für Barriere.
 
 Grenzen: Gain-Berechner haben nur die Parameter, die als primitive Felder stehen (`ExpectedStacks`, `Cap`, `ConstantGain`). Die 7 Ingenieur-Kit-Finder haben keinen Datensatz in der Tabelle, ihre Zustandsmaschine ist Code. `Available` und `Keep` (nach Build, Modus und Log) sind Laufzeitlogik und noch nicht portiert.
 
