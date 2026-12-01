@@ -31,6 +31,8 @@ pub(super) struct BuffRec {
     pub stacks: i32,
     /// An apply of the initial buffs at the start of the log.
     pub initial: bool,
+    /// The instance of the stack (`BuffInstance`).
+    pub instance: u32,
 }
 
 /// A damage record that has a health value.
@@ -82,6 +84,8 @@ pub(super) struct Facts<'a> {
     pub gains: HashMap<i64, Vec<BuffRec>>,
     /// Remove all records by buff id.
     pub losses: HashMap<i64, Vec<BuffRec>>,
+    /// Remove single records by buff id.
+    pub single_losses: HashMap<i64, Vec<BuffRec>>,
     /// Remove all and remove single records by buff id.
     pub stack_losses: HashMap<i64, Vec<BuffRec>>,
     pub hits: HashMap<i64, Vec<HitRec>>,
@@ -96,6 +100,8 @@ pub(super) struct Facts<'a> {
     pub swaps: HashMap<u64, Vec<(i64, i32)>>,
     /// The animated casts of an agent in the order of time: time and skill.
     pub casts_by_agent: HashMap<u64, Vec<(i64, i64)>>,
+    /// The first record of each minion (`AgentItem.FirstAware`).
+    pub first_aware: HashMap<u64, i64>,
     /// Minions that spawned: (species, master, time).
     pub minion_spawns: Vec<(u32, u64, i64)>,
 }
@@ -132,6 +138,8 @@ impl<'a> Facts<'a> {
             gains: HashMap::new(),
             losses: HashMap::new(),
             stack_losses: HashMap::new(),
+            single_losses: HashMap::new(),
+            first_aware: HashMap::new(),
             hits: HashMap::new(),
             breakbar_hits: HashMap::new(),
             casts: HashMap::new(),
@@ -155,6 +163,9 @@ impl<'a> Facts<'a> {
             } else {
                 redirect(e.dst_agent)
             };
+            if e.src_agent != 0 && facts.masters.contains_key(&src) {
+                facts.first_aware.entry(src).or_insert(time);
+            }
             match e.state_change {
                 sc::SPAWN if e.src_agent != 0 => facts.spawns.push((src, time)),
                 // `HealingStatsExtensionHandler.InsertEIExtensionEvent`
@@ -206,6 +217,7 @@ impl<'a> Facts<'a> {
                         duration: i64::from(e.value),
                         stacks: 0,
                         initial: e.state_change == sc::BUFF_INITIAL,
+                        instance: e.pad,
                     });
                 }
                 // a remove has the agent that loses the buff as its source
@@ -217,8 +229,12 @@ impl<'a> Facts<'a> {
                         duration: i64::from(e.value),
                         stacks: i32::from(e.result),
                         initial: false,
+                        instance: e.pad,
                     };
                     facts.stack_losses.entry(id).or_default().push(rec);
+                    if e.state_change == sc::BUFF_REMOVE_SINGLE {
+                        facts.single_losses.entry(id).or_default().push(rec);
+                    }
                     if e.state_change == sc::BUFF_REMOVE_ALL {
                         facts.losses.entry(id).or_default().push(rec);
                     }
@@ -344,8 +360,45 @@ impl<'a> Facts<'a> {
     /// `CombatData.HasRelatedHit`.
     pub(super) fn has_related_hit(&self, skill: i64, agent: u64, time: i64, epsilon: i64) -> bool {
         self.hits.get(&skill).is_some_and(|l| {
-            l.iter()
-                .any(|h| h.from == agent && (time - h.time).abs() < epsilon)
+            l.iter().any(|h| {
+                (h.from == agent || self.final_master(h.from) == agent)
+                    && (time - h.time).abs() < epsilon
+            })
+        })
+    }
+
+    /// `AgentData.HasSpawnedMinion`.
+    pub(super) fn has_spawned_minion(
+        &self,
+        species: u32,
+        master: u64,
+        time: i64,
+        epsilon: i64,
+    ) -> bool {
+        self.first_aware.iter().any(|(&agent, &first)| {
+            self.species.get(&agent) == Some(&species)
+                && self.masters.get(&agent) == Some(&master)
+                && (first - time).abs() < epsilon
+        })
+    }
+
+    /// `HasGainedBuff` with a duration and a source.
+    pub(super) fn has_gained_buff_for_from(
+        &self,
+        buff: i64,
+        agent: u64,
+        time: i64,
+        duration: i64,
+        source: u64,
+        epsilon: i64,
+    ) -> bool {
+        self.gains.get(&buff).is_some_and(|l| {
+            l.iter().any(|g| {
+                g.to == agent
+                    && g.by == source
+                    && (time - g.time).abs() < epsilon
+                    && (g.duration - duration).abs() < epsilon
+            })
         })
     }
 

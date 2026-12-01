@@ -103,15 +103,17 @@ fn supported(def: &InstantCastDef) -> bool {
     kind_known
         && def.species_redirect == 0
         && (!def.checks.contains(&Check::Other) || custom::ported(def))
-        && !def.enables.contains(&Enable::NoMissiles)
 }
 
 /// What kinds of data the log has (`CombatData.HasEffectData`, `HasEXTHealing`, `HasEXTBarrier`).
 #[derive(Clone, Copy)]
+#[allow(clippy::struct_excessive_bools)]
 struct Data {
     effects: bool,
     healing: bool,
     barrier: bool,
+    /// `HasMissileData`.
+    missiles: bool,
 }
 
 /// `InstantCastFinder.Available` and the enable conditions.
@@ -130,6 +132,7 @@ fn available(def: &InstantCastDef, gw2_build: u64, evtc_build: i32, data: Data) 
         && (def.kind != FinderKind::EXTHealingCastFinder || data.healing)
         && (def.kind != FinderKind::EXTBarrierCastFinder || data.barrier)
         && !(def.enables.contains(&Enable::NoEffects) && data.effects)
+        && !(def.enables.contains(&Enable::NoMissiles) && data.missiles)
 }
 
 /// The finders of the log: the generic ones, those of the base professions and of the
@@ -518,6 +521,10 @@ pub(crate) fn compute(
         effects: !effects.is_empty(),
         healing: has_ext(false),
         barrier: has_ext(true),
+        missiles: kept
+            .events
+            .iter()
+            .any(|e| e.state_change == sc::MISSILE_CREATE),
     };
     let finders = active_finders(players, ctx.gw2_build, kept.version.build, data);
     let player_addresses: HashSet<u64> = players.iter().map(|p| p.address).collect();

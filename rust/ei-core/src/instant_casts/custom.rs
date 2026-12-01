@@ -1,17 +1,32 @@
 //! The checkers of the finders that C# writes inline in the lists of the helpers. A finder with such
-//! a checker is only run if [`ported`] knows it; [`check`] then evaluates the checker.
+//! a checker is only run if a rule knows it; the rule evaluates all inline checkers of the finder
+//! together. The rules are grouped like the helpers of C#.
+
+mod elementalist;
 
 use ei_data::instant_casts::InstantCastDef;
 
 use super::Source;
 use super::facts::Facts;
 
+/// The inline checkers of one finder.
+pub(super) type Rule = fn(&InstantCastDef, &Source, &Facts<'_>) -> bool;
+
+/// The rule of the finder, if its inline checkers are ported.
+fn rule(def: &InstantCastDef) -> Option<Rule> {
+    let owner = def.list.split('.').next()?;
+    match owner {
+        "CatalystHelper" | "ElementalistHelper" => elementalist::rule(def),
+        _ => None,
+    }
+}
+
 /// Whether the inline checkers of the finder are ported.
-pub(super) fn ported(_def: &InstantCastDef) -> bool {
-    false
+pub(super) fn ported(def: &InstantCastDef) -> bool {
+    rule(def).is_some()
 }
 
 /// The inline checkers of a finder (all of them together).
-pub(super) fn check(_def: &InstantCastDef, _record: &Source, _facts: &Facts<'_>) -> bool {
-    false
+pub(super) fn check(def: &InstantCastDef, record: &Source, facts: &Facts<'_>) -> bool {
+    rule(def).is_some_and(|r| r(def, record, facts))
 }
