@@ -3,6 +3,7 @@
 //! together. The rules are grouped like the helpers of C#.
 
 mod elementalist;
+mod engineer;
 
 use ei_data::instant_casts::InstantCastDef;
 
@@ -17,6 +18,7 @@ fn rule(def: &InstantCastDef) -> Option<Rule> {
     let owner = def.list.split('.').next()?;
     match owner {
         "CatalystHelper" | "ElementalistHelper" => elementalist::rule(def),
+        "EngineerHelper" | "MechanistHelper" => engineer::rule(def),
         _ => None,
     }
 }

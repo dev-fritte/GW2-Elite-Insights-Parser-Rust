@@ -179,6 +179,8 @@ pub(super) struct Source {
     duration: i64,
     /// `RemovedStacks`.
     stacks: i32,
+    /// `BuffInstance`.
+    instance: u32,
 }
 
 impl Source {
@@ -192,6 +194,7 @@ impl Source {
             other: 0,
             duration: 0,
             stacks: 0,
+            instance: 0,
         }
     }
 }
@@ -312,6 +315,7 @@ fn records_of(def: &InstantCastDef, facts: &Facts<'_>) -> Vec<(usize, Source)> {
                         let mut s = Source::new(g.time, g.to, g.by);
                         s.other = g.by;
                         s.duration = g.duration;
+                        s.instance = g.instance;
                         (i, s)
                     })
                     .collect()
@@ -328,6 +332,7 @@ fn records_of(def: &InstantCastDef, facts: &Facts<'_>) -> Vec<(usize, Source)> {
                         let mut s = Source::new(g.time, g.by, g.by);
                         s.other = g.to;
                         s.duration = g.duration;
+                        s.instance = g.instance;
                         (i, s)
                     })
                     .collect()
@@ -343,6 +348,7 @@ fn records_of(def: &InstantCastDef, facts: &Facts<'_>) -> Vec<(usize, Source)> {
                         let mut s = Source::new(g.time, g.to, g.by);
                         s.other = g.by;
                         s.duration = g.duration;
+                        s.instance = g.instance;
                         s.stacks = g.stacks;
                         (i, s)
                     })
@@ -364,6 +370,7 @@ fn records_of(def: &InstantCastDef, facts: &Facts<'_>) -> Vec<(usize, Source)> {
                         let mut s = Source::new(g.time, g.to, g.by);
                         s.other = g.by;
                         s.duration = g.duration;
+                        s.instance = g.instance;
                         (i, s)
                     })
                     .collect()
