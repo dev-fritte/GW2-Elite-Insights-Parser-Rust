@@ -215,6 +215,7 @@ dependencies = [
 name = "ei-core"
 version = "0.1.0"
 dependencies = [
+ "ei-api",
  "ei-buffs",
  "ei-data",
  "evtc-ingest",

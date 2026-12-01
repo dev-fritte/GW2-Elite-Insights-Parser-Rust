@@ -92,8 +92,10 @@ pub(super) struct Facts<'a> {
     pub heals: HashMap<i64, Vec<ExtRec>>,
     /// The barrier records of the extension by skill.
     pub barriers: HashMap<i64, Vec<ExtRec>>,
-    /// The weapon swaps of an agent: time.
-    pub swaps: HashMap<u64, Vec<i64>>,
+    /// The weapon swaps of an agent: time and the set swapped to.
+    pub swaps: HashMap<u64, Vec<(i64, i32)>>,
+    /// The animated casts of an agent in the order of time: time and skill.
+    pub casts_by_agent: HashMap<u64, Vec<(i64, i64)>>,
     /// Minions that spawned: (species, master, time).
     pub minion_spawns: Vec<(u32, u64, i64)>,
 }
@@ -137,6 +139,7 @@ impl<'a> Facts<'a> {
             heals: HashMap::new(),
             barriers: HashMap::new(),
             swaps: HashMap::new(),
+            casts_by_agent: HashMap::new(),
             minion_spawns: Vec::new(),
         };
         for e in &kept.events {
@@ -189,7 +192,11 @@ impl<'a> Facts<'a> {
                     });
                 }
                 sc::WEAPON_SWAP if e.src_agent != 0 => {
-                    facts.swaps.entry(src).or_default().push(time);
+                    facts
+                        .swaps
+                        .entry(src)
+                        .or_default()
+                        .push((time, i32::try_from(e.dst_agent).unwrap_or(-1)));
                 }
                 sc::BUFF_APPLY | sc::BUFF_INITIAL if e.dst_agent != 0 => {
                     facts.gains.entry(id).or_default().push(BuffRec {
@@ -235,6 +242,18 @@ impl<'a> Facts<'a> {
             }
         }
         facts.casts = animated_casts(ctx, players);
+        for (skill, list) in &facts.casts {
+            for c in list {
+                facts
+                    .casts_by_agent
+                    .entry(c.caster)
+                    .or_default()
+                    .push((c.time, *skill));
+            }
+        }
+        for list in facts.casts_by_agent.values_mut() {
+            list.sort_by_key(|c| c.0);
+        }
         facts
     }
 

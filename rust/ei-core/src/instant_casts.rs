@@ -9,6 +9,7 @@
 
 mod custom;
 mod facts;
+mod kits;
 
 use std::collections::{HashMap, HashSet};
 
@@ -97,7 +98,7 @@ fn supported(def: &InstantCastDef) -> bool {
         }
         FinderKind::MinionCastCastFinder => matches!(def.trigger, Trigger::MinionSkill(_)),
         FinderKind::MissileCastFinder => matches!(def.trigger, Trigger::Missile(_)),
-        FinderKind::EngineerKitFinder => false,
+        FinderKind::EngineerKitFinder => true,
     };
     kind_known
         && def.species_redirect == 0
@@ -280,14 +281,13 @@ impl Facts<'_> {
         if def.swap == WeaponSwap::None {
             return time;
         }
-        let swap = self.swaps.get(&agent).and_then(|l| {
-            l.iter()
-                .copied()
-                .find(|s| (time - s).abs() < SERVER_DELAY / 2)
-        });
+        let swap = self
+            .swaps
+            .get(&agent)
+            .and_then(|l| l.iter().find(|s| (time - s.0).abs() < SERVER_DELAY / 2));
         match (def.swap, swap) {
-            (WeaponSwap::Before, Some(s)) => (s - 1).min(time),
-            (WeaponSwap::After, Some(s)) => (s + 1).max(time),
+            (WeaponSwap::Before, Some(s)) => (s.0 - 1).min(time),
+            (WeaponSwap::After, Some(s)) => (s.0 + 1).max(time),
             _ => time,
         }
     }
@@ -542,7 +542,20 @@ pub(crate) fn compute(
         .filter(|s| !unknown.contains(s))
         .collect();
     let facts = Facts::new(ctx, players, effects, species);
+    let api = ei_api::Api::open().ok();
+    let player_list: Vec<u64> = players.iter().map(|p| p.address).collect();
     for def in ported {
+        if def.kind == FinderKind::EngineerKitFinder {
+            let bundle: Vec<i64> = api
+                .as_ref()
+                .and_then(|a| a.skill(def.skill))
+                .map(|s| s.bundle_skills.iter().map(|b| i64::from(*b)).collect())
+                .unwrap_or_default();
+            result
+                .casts
+                .extend(kits::kit_casts(def, &facts, &player_list, &bundle));
+            continue;
+        }
         // one group per caster, in the order of the records
         let mut last: HashMap<u64, i64> = HashMap::new();
         for (index, record) in records_of(def, &facts) {

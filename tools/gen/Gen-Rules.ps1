@@ -270,7 +270,7 @@ foreach ($r in $rows) {
             $trigger = $t
         }
     }
-    $checks = (($r.CheckerList -split ';') | Where-Object { $_ -and $_ -notmatch '^\.ctor\((\)|speciesID)' } | ForEach-Object { Check-Code $_ }) -join ', '
+    $checks = (($r.CheckerList -split ';') | Where-Object { $_ -and $_ -notmatch '^\.ctor\((\)|speciesID|swappedTo|<>4__this=<EngineerKitFinder>)' } | ForEach-Object { Check-Code $_ }) -join ', '
     $enables = (($r.EnableList -split ';') | Where-Object { $_ -and $_ -ne '.ctor()' } | ForEach-Object { if ($_ -eq 'UsingDisableWithEffectData()') { 'Enable::NoEffects' } else { 'Enable::NoMissiles' } }) -join ', '
     $swap = if ($r.Swap) { $r.Swap } else { 'None' }
     $na = if ($r.NotAccurate -eq '1') { 'true' } else { 'false' }
