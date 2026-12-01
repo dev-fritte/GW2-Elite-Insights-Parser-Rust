@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! What the instant cast finders and their checkers look at: the records of the log by kind, in
 //! the order of the log, with the time offset of the encounter applied. These are the lookups
 //! `CombatData` offers (`HasGainedBuff`, `HasLostBuff`, `HasRelatedHit`, `IsCasting`, ...).
@@ -41,7 +40,6 @@ pub(super) struct BuffRec {
 pub(super) struct HitRec {
     pub time: i64,
     pub from: u64,
-    pub to: u64,
 }
 
 /// An animated cast (`AnimatedCastEvent`): start and end.
@@ -50,7 +48,6 @@ pub(super) struct CastRec {
     pub time: i64,
     pub end: i64,
     pub caster: u64,
-    pub target: u64,
 }
 
 /// A missile that was created.
@@ -58,7 +55,6 @@ pub(super) struct CastRec {
 pub(super) struct MissileRec {
     pub time: i64,
     pub src: u64,
-    pub target: u64,
 }
 
 /// A record of the healing extension: a heal or a barrier.
@@ -108,8 +104,6 @@ pub(super) struct Facts<'a> {
     pub tablets: std::collections::HashSet<u64>,
     /// The first record of each minion (`AgentItem.FirstAware`).
     pub first_aware: HashMap<u64, i64>,
-    /// Minions that spawned: (species, master, time).
-    pub minion_spawns: Vec<(u32, u64, i64)>,
 }
 
 impl<'a> Facts<'a> {
@@ -157,7 +151,6 @@ impl<'a> Facts<'a> {
             swaps: HashMap::new(),
             positions: HashMap::new(),
             casts_by_agent: HashMap::new(),
-            minion_spawns: Vec::new(),
         };
         for e in &kept.events {
             let id = i64::from(e.skill_id);
@@ -211,11 +204,11 @@ impl<'a> Facts<'a> {
                     facts.positions.entry(src).or_default().push((time, [x, y]));
                 }
                 sc::MISSILE_CREATE if e.src_agent != 0 => {
-                    facts.missiles.entry(id).or_default().push(MissileRec {
-                        time,
-                        src,
-                        target: 0,
-                    });
+                    facts
+                        .missiles
+                        .entry(id)
+                        .or_default()
+                        .push(MissileRec { time, src });
                 }
                 sc::WEAPON_SWAP if e.src_agent != 0 => {
                     facts
@@ -256,17 +249,17 @@ impl<'a> Facts<'a> {
                 }
                 sc::COMBAT if e.src_agent != 0 && e.iff != 0 => {
                     if e.result == 10 {
-                        facts.breakbar_hits.entry(id).or_default().push(HitRec {
-                            time,
-                            from: src,
-                            to: dst,
-                        });
+                        facts
+                            .breakbar_hits
+                            .entry(id)
+                            .or_default()
+                            .push(HitRec { time, from: src });
                     } else if classify(e).is_some_and(|ev| !ev.no_damage) {
-                        facts.hits.entry(id).or_default().push(HitRec {
-                            time,
-                            from: src,
-                            to: dst,
-                        });
+                        facts
+                            .hits
+                            .entry(id)
+                            .or_default()
+                            .push(HitRec { time, from: src });
                     }
                 }
                 _ => {}
@@ -429,39 +422,6 @@ impl<'a> Facts<'a> {
         })
     }
 
-    /// `HasGainedBuff` with a source agent.
-    pub(super) fn has_gained_buff_from(
-        &self,
-        buff: i64,
-        agent: u64,
-        time: i64,
-        source: u64,
-        epsilon: i64,
-    ) -> bool {
-        self.gains.get(&buff).is_some_and(|l| {
-            l.iter()
-                .any(|g| g.to == agent && g.by == source && (time - g.time).abs() < epsilon)
-        })
-    }
-
-    /// `HasGainedBuff` with an applied duration.
-    pub(super) fn has_gained_buff_for(
-        &self,
-        buff: i64,
-        agent: u64,
-        time: i64,
-        duration: i64,
-        epsilon: i64,
-    ) -> bool {
-        self.gains.get(&buff).is_some_and(|l| {
-            l.iter().any(|g| {
-                g.to == agent
-                    && (time - g.time).abs() < epsilon
-                    && (g.duration - duration).abs() < epsilon
-            })
-        })
-    }
-
     /// `CombatData.HasLostBuff` (remove all).
     pub(super) fn has_lost_buff(&self, buff: i64, agent: u64, time: i64, epsilon: i64) -> bool {
         self.losses.get(&buff).is_some_and(|l| {
@@ -589,13 +549,6 @@ fn animated_casts(ctx: &LogContext<'_>, players: &[Player]) -> HashMap<i64, Vec<
                 .push(e);
         }
     }
-    let target = |r: &evtc_ingest::CombatRecord| {
-        if r.dst_agent == 0 {
-            0
-        } else {
-            redirect(r.dst_agent)
-        }
-    };
     let mut result: HashMap<i64, Vec<CastRec>> = HashMap::new();
     for (agent, skills) in by_agent {
         // (skill, cast, whether the end is known)
@@ -608,7 +561,6 @@ fn animated_casts(ctx: &LogContext<'_>, players: &[Player]) -> HashMap<i64, Vec<
                     time,
                     end: (time + i64::from(s.buff_dmg)).min(log_end),
                     caster: agent,
-                    target: target(s),
                 };
                 (skill, cast, false)
             };
@@ -632,7 +584,6 @@ fn animated_casts(ctx: &LogContext<'_>, players: &[Player]) -> HashMap<i64, Vec<
                         time,
                         end: time + duration,
                         caster: agent,
-                        target: target(s),
                     };
                     casts.push((skill, cast, true));
                 }
