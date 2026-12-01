@@ -6,6 +6,7 @@ mod elementalist;
 mod engineer;
 mod guardian;
 mod mesmer;
+mod necromancer;
 
 use ei_data::instant_casts::InstantCastDef;
 
@@ -23,6 +24,7 @@ fn rule(def: &InstantCastDef) -> Option<Rule> {
         "EngineerHelper" | "MechanistHelper" => engineer::rule(def),
         "GuardianHelper" | "FirebrandHelper" => guardian::rule(def),
         "MesmerHelper" | "MirageHelper" | "VirtuosoHelper" => mesmer::rule(def),
+        "NecromancerHelper" | "ReaperHelper" | "ScourgeHelper" => necromancer::rule(def),
         _ => None,
     }
 }
