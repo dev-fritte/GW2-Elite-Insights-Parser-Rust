@@ -18,7 +18,7 @@ use crate::generated::state_change as sc;
 use crate::keep::Kept;
 
 mod custom;
-mod weaver;
+pub(crate) mod weaver;
 pub use weaver::ElementalistKind;
 
 /// `ArcDPSBuilds.BuffAppliesAndRemovesAsStateChanges`.

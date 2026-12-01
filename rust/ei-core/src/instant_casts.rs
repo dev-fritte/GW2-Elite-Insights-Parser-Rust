@@ -574,15 +574,10 @@ pub(crate) fn compute(
     let finders = active_finders(players, ctx.gw2_build, kept.version.build, data);
     let player_addresses: HashSet<u64> = players.iter().map(|p| p.address).collect();
     let mut result = InstantCasts::default();
-    // Weavers have their attunement buffs rewritten in the combat data
-    // (`TransformWeaverAttunements`): their finders and those of the attunement buffs are not known
-    let weaver = players.iter().any(|p| p.profession == "Weaver");
     let mut unknown: HashSet<i64> = HashSet::new();
     let mut ported: Vec<&InstantCastDef> = Vec::new();
     for def in &finders {
-        let rewritten = def.list.starts_with("WeaverHelper")
-            || (weaver && matches!(def.trigger, Trigger::Buff(5575 | 5580 | 5585 | 5586)));
-        if supported(def) && !rewritten {
+        if supported(def) {
             ported.push(def);
         } else {
             unknown.insert(def.skill);
@@ -654,8 +649,12 @@ mod tests {
     }
 
     #[test]
-    fn more_finders_are_ported_than_before() {
-        let ported = INSTANT_CASTS.iter().filter(|d| supported(d)).count();
-        assert!(ported > 300 && ported < INSTANT_CASTS.len());
+    fn every_finder_is_ported() {
+        let missing: Vec<_> = INSTANT_CASTS
+            .iter()
+            .filter(|d| !supported(d))
+            .map(|d| (d.list, d.skill))
+            .collect();
+        assert!(missing.is_empty(), "not ported: {missing:?}");
     }
 }

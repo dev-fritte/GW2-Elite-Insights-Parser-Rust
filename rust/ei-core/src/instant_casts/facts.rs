@@ -286,6 +286,7 @@ impl<'a> Facts<'a> {
                 facts.tablets.extend(l.iter().filter_map(|e| e.2));
             }
         }
+        facts.rewrite_weaver(ctx, players);
         facts.casts = animated_casts(ctx, players);
         for (skill, list) in &facts.casts {
             for c in list {
@@ -300,6 +301,103 @@ impl<'a> Facts<'a> {
             list.sort_by_key(|c| c.0);
         }
         facts
+    }
+
+    /// The attunement buffs a weaver changes between (`WeaverHelper._weaverAttunements`).
+    pub(super) fn weaver_attunements() -> [i64; 16] {
+        use ei_data::skill_ids as id;
+        [
+            id::DUAL_FIRE_ATTUNEMENT,
+            id::FIRE_WATER_ATTUNEMENT,
+            id::FIRE_AIR_ATTUNEMENT,
+            id::FIRE_EARTH_ATTUNEMENT,
+            id::WATER_FIRE_ATTUNEMENT,
+            id::DUAL_WATER_ATTUNEMENT,
+            id::WATER_AIR_ATTUNEMENT,
+            id::WATER_EARTH_ATTUNEMENT,
+            id::AIR_FIRE_ATTUNEMENT,
+            id::AIR_WATER_ATTUNEMENT,
+            id::DUAL_AIR_ATTUNEMENT,
+            id::AIR_EARTH_ATTUNEMENT,
+            id::EARTH_FIRE_ATTUNEMENT,
+            id::EARTH_WATER_ATTUNEMENT,
+            id::EARTH_AIR_ATTUNEMENT,
+            id::DUAL_EARTH_ATTUNEMENT,
+        ]
+    }
+
+    /// `WeaverHelper.TransformWeaverAttunements`: the attunement records of a weaver are replaced by
+    /// one apply per change to the attunement pair, which the buff simulation of the weaver knows.
+    fn rewrite_weaver(&mut self, ctx: &LogContext<'_>, players: &[Player]) {
+        let translated = Self::weaver_attunements();
+        // `ElementalistHelper.RemoveDualBuffs`: the other elementalists lose the dual attunements
+        let duals = [
+            ei_data::skill_ids::DUAL_FIRE_ATTUNEMENT,
+            ei_data::skill_ids::DUAL_WATER_ATTUNEMENT,
+            ei_data::skill_ids::DUAL_AIR_ATTUNEMENT,
+            ei_data::skill_ids::DUAL_EARTH_ATTUNEMENT,
+        ];
+        for player in players.iter().filter(|p| {
+            matches!(
+                p.profession.as_str(),
+                "Elementalist" | "Tempest" | "Catalyst" | "Evoker"
+            )
+        }) {
+            let address = player.address;
+            for list in [
+                &mut self.gains,
+                &mut self.losses,
+                &mut self.stack_losses,
+                &mut self.single_losses,
+            ] {
+                for dual in duals {
+                    if let Some(records) = list.get_mut(&dual) {
+                        records.retain(|r| r.to != address);
+                    }
+                }
+            }
+        }
+        for player in players.iter().filter(|p| p.profession == "Weaver") {
+            let address = player.address;
+            for list in [
+                &mut self.gains,
+                &mut self.losses,
+                &mut self.stack_losses,
+                &mut self.single_losses,
+            ] {
+                for (buff, records) in list.iter_mut() {
+                    if crate::buff_events::weaver::is_attunement(*buff) || translated.contains(buff)
+                    {
+                        records.retain(|r| r.to != address);
+                    }
+                }
+            }
+            let results = crate::buff_events::simulate_agent(
+                ctx,
+                address,
+                crate::buff_events::ElementalistKind::Weaver,
+            )
+            .unwrap_or_default();
+            for result in results {
+                if !translated.contains(&result.buff.id) {
+                    continue;
+                }
+                for item in result.items.iter().filter(|i| i.active_stacks > 0) {
+                    self.gains.entry(result.buff.id).or_default().push(BuffRec {
+                        time: item.start,
+                        by: address,
+                        to: address,
+                        duration: i64::from(i32::MAX),
+                        stacks: 0,
+                        initial: false,
+                        instance: 0,
+                    });
+                }
+            }
+            for records in self.gains.values_mut() {
+                records.sort_by_key(|r| r.time);
+            }
+        }
     }
 
     pub(super) fn spec_of(&self, agent: u64) -> &str {

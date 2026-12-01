@@ -48,7 +48,7 @@ const BASICS: [i64; 4] = [
 ];
 
 /// `true` for the attunement buffs the Weaver translation reads.
-pub(super) fn is_attunement(buff: i64) -> bool {
+pub(crate) fn is_attunement(buff: i64) -> bool {
     BASICS.contains(&buff)
         || MAJORS.contains(&buff)
         || MINORS.contains(&buff)
