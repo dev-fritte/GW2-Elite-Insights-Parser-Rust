@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 evtc-ingest = { path = "../evtc-ingest" }
+ei-api = { path = "../ei-api" }
 ei-buffs = { path = "../ei-buffs" }
 ei-data = { path = "../ei-data" }
 serde = { version = "1.0.229", features = ["derive"] }

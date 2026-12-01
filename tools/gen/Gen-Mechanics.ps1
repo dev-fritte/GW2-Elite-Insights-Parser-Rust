@@ -406,17 +406,18 @@ $n = 0
 $items = New-Object System.Collections.ArrayList
 foreach ($r in $rows) {
     if ($kinds.ContainsKey($r.Type)) {
-        [void]$items.Add([pscustomobject]@{ Row = $r; Name = $r.Short; Stab = 'none'; Trigger = [int]$r.Trigger })
+        [void]$items.Add([pscustomobject]@{ Row = $r; Name = $r.Short; Stab = 'none'; Trigger = [int]$r.Trigger; Seq = $items.Count })
     } elseif ($r.Type -eq 'SubMechanic') {
         $info = $filterOf["$($r.Logic)|SubMechanic|$($r.Short)"]
         if ($info -notmatch '^sub:(.*):(stab|nostab|firstbee|notfirstbee)$') { continue }
         $parent = $rows | Where-Object { $_.Trigger -eq $r.Trigger -and $_.Logic -eq $r.Logic -and $_.Short -eq $Matches[1] -and $kinds.ContainsKey($_.Type) } | Select-Object -First 1
         if ($parent) {
-            [void]$items.Add([pscustomobject]@{ Row = $parent; Name = $r.Short; Stab = $Matches[2]; Trigger = [int]$r.Trigger })
+            [void]$items.Add([pscustomobject]@{ Row = $parent; Name = $r.Short; Stab = $Matches[2]; Trigger = [int]$r.Trigger; Seq = $items.Count })
         }
     }
 }
-foreach ($item in ($items | Sort-Object Trigger)) {
+# Sort-Object is not stable in Windows PowerShell 5.1 but is in PowerShell 7 (CI), so the order of the rows breaks ties
+foreach ($item in ($items | Sort-Object Trigger, Seq)) {
     $r = $item.Row
     $stab = $item.Stab
     $subCode = ''

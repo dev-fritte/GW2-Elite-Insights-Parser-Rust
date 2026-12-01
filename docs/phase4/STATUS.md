@@ -1,15 +1,15 @@
 # Phase 4: Datenextraktor, Stand
 
-Stand 2026-11-23, Branch `phase1-ingest`. Crate: `rust/ei-data`. Nichts in `rust/ei-data/src/generated` ist von Hand geschrieben.
+Stand 2026-11-30, Branch `phase1-ingest`. Crates: `rust/ei-data`, `rust/ei-api`. Nichts in `rust/ei-data/src/generated` ist von Hand geschrieben.
 
 | Nr. | Arbeitspaket | Stand |
 | --- | --- | --- |
 | 4.1 | IDs/GUIDs nach Rust-Konstanten | **erledigt**: `tools/gen/Gen-Ids.ps1` |
 | 4.2 | Buffs | **erledigt**: C#-Dump per Reflection, `tools/gen/Gen-Buffs.ps1` |
-| 4.3 | Mechaniken | nicht begonnen |
-| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | nicht begonnen |
-| 4.5 | API-Daten als `rkyv` | nicht begonnen |
-| 4.6 | CI-Drift-Pruefung | nicht begonnen |
+| 4.3 | Mechaniken | **erledigt in Phase 7**: `docs/phase7/mechanics.tsv` mit `tools/gen/Gen-Mechanics.ps1`, die Bedingungen sind als Rust-Code portiert (`docs/phase7/MECHANICS.md`) |
+| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | Tabellen erledigt (`tools/gen/Gen-Rules.ps1`); Auswertung der Modifikatoren für Buffs auf Spieler und Gegner portiert (99,2 % identisch), alle 663 Instant-Cast-Finder (99,8 % der Vergleiche identisch), die Delegaten nicht, siehe unten |
+| 4.5 | API-Daten als `rkyv` | **erledigt und gemessen**: Crate `ei-api`, siehe unten |
+| 4.6 | CI-Drift-Pruefung | **Job geschrieben, auf GitHub noch nie gelaufen**: `.github/workflows/data-drift.yml` |
 
 ## 4.1 IDs und GUIDs
 
@@ -35,6 +35,85 @@ Gegenprobe: Der Quelltext enthaelt 2.378 nicht auskommentierte Zeilen mit `new B
 
 Nicht enthalten: Buffs, die erst zur Laufzeit erzeugt werden (`CreateCustomBuff`), und die Filterung nach Log (`Available(combatData)`, `GetCurrentBuffs`); diese Logik gehoert in Phase 5.
 
-## Warum 4.3 und 4.4 nicht auf dieselbe Weise gehen
+## Warum Mechaniken und Modifikatoren nicht wie Buffs gehen
 
-Mechaniken und Schadensmodifikatoren bestehen zu einem grossen Teil aus Delegaten (Bedingungen, Filter, Berechnungen). Delegaten lassen sich nicht als Daten extrahieren, sie muessen als Code portiert werden. Extrahierbar waeren nur die deklarativen Felder (Name, ID, Typ, Build-Bereich). Das lohnt sich erst zusammen mit der Auswertung (Phase 5 und 6) und ist deshalb zurueckgestellt.
+Mechaniken und Schadensmodifikatoren bestehen zu einem großen Teil aus Delegaten (Bedingungen, Filter, Berechnungen). Delegaten lassen sich nicht als Daten extrahieren, sie müssen als Code portiert werden; extrahierbar ist nur der deklarative Teil.
+
+## 4.4 Schadensmodifikatoren und Instant-Cast-Finder
+
+`GW2EIParserReference --dump-data docs/phase4` (`RuleDump.cs`) liest alle statischen Listen per Reflection (`OutgoingDamageModifiers`, `IncomingDamageModifiers`, `InstantCastFinder`) und schreibt `damage-modifiers.tsv` (987 Zeilen) und `instant-cast-finders.tsv` (663 Zeilen). `Gen-Rules.ps1` erzeugt daraus `DAMAGE_MODIFIERS` und `INSTANT_CASTS` in `rust/ei-data`. Der Quelltext hat rund 1.004 Konstruktoraufrufe für Modifikatoren; die Differenz zu 987 ist nicht geklärt (der Dump liest nur, was in den statischen Listen steht, und zählt jedes Objekt einmal).
+
+Extrahiert sind Name, ID, Quelle, Schadensart, Gewinn je Stapel samt Berechnungsart (mit Parameter), Buff-IDs, Skill, Modus, Build-Bereiche, Flags und Icon; bei den Findern Skill, Ursprung, Abklingzeit, Zeitversatz, Waffentausch, Build-Bereiche und der gesuchte Datensatz (Buff, Schadens-Skill, Effekt- oder Marker-GUID, Minion, Geschoss).
+
+**Nicht extrahierbar sind die Delegaten**, und sie sind der größte Teil der Logik. Die Tabellen zählen sie, damit der Rust-Code weiß, welche Einträge Code brauchen:
+
+| Tabelle | Einträge | rein deklarativ | mit Delegat |
+| --- | ---: | ---: | ---: |
+| Schadensmodifikatoren | 987 | 745 | 242 (Schadensprüfer, Früh-Ausstieg oder Gewinn-Anpasser) |
+| Instant-Cast-Finder | 663 | 114 | 549 (Prüfer oder Aktivierungsbedingung) |
+
+**Auswertung (Stand 2026-11-30, `rust/ei-core/src/damage_mods.rs`):** portiert sind die ausgehenden Modifikatoren der Arten `BuffOnActor` und `BuffOnFoe` des Spielers selbst (ohne Minions), deren Regeln vollständig in der Tabelle stehen (kein Schadensprüfer, kein Früh-Ausstieg, kein Gewinn-Anpasser, keine `FromDst`/`FromSrc`-Sonderformen). Der Stapelwert kommt wie in `BuffGraph.GetBuffStatus` aus der Segmentsuche mit geschlossenen Segmenten; die abgeleiteten Graphen "Anzahl Boons" (-3) und "Anzahl Zustände" (-4) werden aus den simulierten Buffs gebildet (`MergePresenceInto`). Alle übrigen Einträge (Zähler, Verbraucher, Prüfer, Minions, Absorbiert) sind nicht berechnet und im Ergebnis als `unsupported` vermerkt. Eingehende Modifikatoren fehlen, ebenso Phasen außer dem ganzen Kampf.
+
+Messung (`ei-parity ... --damage`, 103 Logs, Vergleich mit `damageModifiers` und `damageModifiersTarget` der ersten Phase; Treffer, Gesamttreffer, Gewinn auf 0,0015 und Gesamtschaden):
+
+| Umfang | verglichen | Abweichungen |
+| --- | ---: | ---: |
+| Spieler, alle Gegner | 5.737 | 45 |
+| Spieler je Ziel | 16.346 | 7 |
+| Boon-Graph der Spieler (`boonsStates`) | 950 | 2 |
+| Zustands-Graph der Spieler (`conditionsStates`) | 950 | 0 |
+
+Der erste Stand hatte 214 und 196 Abweichungen. Gefunden wurden drei Ursachen im Aufbau der Graphen, die an Treffern auf Segmentgrenzen und an der Binärsuche hängen:
+- C# legt je Buff ein erstes Segment `(Logstart, Beginn des ersten Stapels, 0)` an, auch mit Länge 0; `FuseSegments` entfernt nur Segmente mit Beginn nach dem Ende. Mein erster Aufbau über Wertwechsel ließ diese Segmente weg und veränderte so die Suchpfade.
+- Die Graphen "Anzahl Boons" und "Anzahl Zustände" werden mit `MergePresenceInto` in der Reihenfolge der Buffs gemischt, und der Zeitbereich des Ergebnisses hängt vom ersten Buff ab. Die Reihenfolge ist die des ersten Datensatzes des Buffs beim Agenten (`BuffResult::first_seq`), nicht die der ID.
+- Ein leerer Graph (Gegner ohne Boons) ist nicht "voll".
+
+Rest: 40 der 45 Abweichungen liegen in Logs mit zusammengeführten Zielen (Deimos, Xera, McLeod, Spukende Statue), wo das Gegnerziel in C# ein anderer Agent ist als im Core (bekannter Punkt der Zielliste, Buffs auf Gegner sind dort nicht verglichen). Zwei Einträge (Ankka, Spieler Traia Seelendieb: Verderbnis, Buff 62653) berechnet der Core, das Referenz-JSON hat sie nicht; Ursache nicht gefunden. Die zwei Boon-Graphen mit Unterschied (10 ms und 2 ms) sind die bekannten Fälle der Heilungs-Logik. Die Behandlung gleicher Zeitpunkte ist gesichert: Wählt man bei einem Treffer genau auf einer Segmentgrenze stets das frühere oder das spätere Segment, steigen die Abweichungen auf über 2.900.
+
+**Instant-Cast-Finder (Stand 2026-12-01, `rust/ei-core/src/instant_casts.rs` mit `facts.rs`, `kits.rs` und `custom/`):** alle 663 Finder der Tabelle laufen im Core (ein Test, `every_finder_is_ported`, hält das fest).
+
+Aufbau:
+- `facts.rs`: ein Index der Datensätze des Logs, den die Finder und ihre Prüfer abfragen (`CombatData.HasGainedBuff`, `HasLostBuff`, `HasLostBuffStack`, `HasRelatedHit`, `IsCasting`, `HasRelatedEffect`, `HasSpawnedMinion`): Buff-Anwendungen und -Verluste, Treffer, Breakbar-Treffer, Animationszauber (Start- und Stopp-Datensätze je Agent und Skill gepaart wie `CreateCastEvents`), Geschosse, Effekte mit Endzeit (`DynamicEndTime`), Waffentausch, Positionen der Minions, Datensätze der Heilungs-Erweiterung.
+- Arten: Buff-Gewinn, -Weitergabe und -Verlust, Schaden, Breakbar-Schaden, Effekt (auch nach Ziel und als Band-Together), Geschoss, Minion-Befehl, -Spawn und -Zauber, Heilung und Barriere der Erweiterung, Ingenieur-Kits (mit dem Zustand je Aufrufer und den Bündel-Skills aus `ei-api`).
+- Prüfer: die, die Hilfsmethoden von C# erzeugen, sind `Check`-Werte der Tabelle (Spezialisierung von Quelle, Ziel und Umgebung, zweiter Effekt desselben Aufrufers, Dauer, kein laufender Zauber); der Dump benennt sie über den Namen der Methode des Lambdas. Die 77 inline geschriebenen Prüfer sind Regeln in `custom/`, eine Datei je Beruf wie die Helfer in C#.
+- Waffentausch-Zeit (`GetTime`), Abklingzeit je Aufrufer in Datensatzreihenfolge, Zeitversatz, Minion-Meister.
+- Weaver: `Facts::rewrite_weaver` ersetzt die Attunement-Datensätze der Weaver wie `TransformWeaverAttunements` (aus der Buff-Simulation des Weavers) und entfernt die Dual-Attunements der anderen Elementalisten (`RemoveDualBuffs`).
+
+Messung (`ei-parity ... --damage`): Die Zauber der Länge 0 in `rotation` des C#-JSON (nur im Kampf) gegen die Casts des Cores, nur für Skills, bei denen jeder aktive Finder bekannt ist.
+
+| Stand | portierte Finder | verglichen (Spieler x Skill) | Abweichungen |
+| --- | ---: | ---: | ---: |
+| nur Standardprüfer | 211 | 1.882 | 4 |
+| benannte Prüfer, Minions, Effekt nach Ziel | rund 344 | 3.283 | 25 |
+| Minion-Befehl und -Spawn | rund 430 | 3.384 | 18 |
+| alle Arten, Kits, Erweiterung, Inline-Prüfer, Weaver | 663 | 6.295 | 40 |
+| GUID-Tabelle nur mit Effekt-Inhalt | 663 | 6.295 | 12 |
+
+Die fehlenden Effekte (28 der 40 Abweichungen) hatten eine einfache Ursache: `ID_TO_GUID`-Datensätze tragen im Feld `overstack_value` die Art des Inhalts (`ContentLocal`: Effekt, Marker, Skill, ...), und Ids von Skills und Markern überschrieben die der Effekte. C# legt nur Effekt-Datensätze in die Tabelle.
+
+Die 12 verbleibenden Abweichungen (99,8 % identisch):
+- **Zweite Explosion** der Minen (6162, -37): ein Cast fehlt oder ist zu viel, Effekt-Endzeiten der Minen.
+- **Zeit und Abklingzeit:** Ereignisse im selben Moment (Skills 9292, 6154), 2 ms Unterschied beim Spawn der Reaper-Leichen (30772), Relic of the Claw (73955, ein Cast mehr in C#), Band Together (72389, ein Cast mehr im Core).
+- Die Barriere-Finder der Erweiterung kommen im Korpus nicht zum Einsatz (keine Barriere-Datensätze); ihre Logik ist nach dem C#-Code geschrieben und nicht geprüft.
+
+Nicht geprüft werden kann, was der Korpus nicht enthält: Skills, die in keinem Log vorkommen, und die Finder der Erweiterung für Barriere.
+
+Grenzen: Gain-Berechner haben nur die Parameter, die als primitive Felder stehen (`ExpectedStacks`, `Cap`, `ConstantGain`). Die 7 Ingenieur-Kit-Finder haben keinen Datensatz in der Tabelle, ihre Zustandsmaschine ist Code. `Available` und `Keep` (nach Build, Modus und Log) sind Laufzeitlogik und noch nicht portiert.
+
+## 4.5 API-Daten als rkyv
+
+Crate `rust/ei-api`: `build.rs` liest `SkillList.json` und `TraitList.json` aus dem Content-Ordner des C#-Parsers (12,7 MB), behält die Felder, die der Parser liest (`Skill`, `Trait`; dazu die vorberechneten Flags `can_heal`, `not_auto_attack`, `tethered_ally` aus `SkillItem`), sortiert nach ID und schreibt ein `rkyv`-Archiv (1,2 MB), das ins Programm eingebettet wird. `Api::open` prüft es einmal und liest es dann ohne Kopie; die Suche ist eine Binärsuche.
+
+Messung (`cargo run --release -p ei-api --example startup -- <Content> 21`, Median von 21 Läufen, dieser Rechner):
+
+| Schritt | Zeit |
+| --- | ---: |
+| Beide JSON-Dateien lesen und in Records mit denselben Feldern parsen (`serde_json`) | 18,9 ms |
+| Archiv öffnen (geprüft) | 0,26 ms |
+| 100.000 Suchen | 1,3 ms |
+
+Das ist etwa der Faktor 70, absolut aber nur rund 19 ms je Start. Der Core liest bisher nur `MapList.json` und `SpecList.json` (345 KB, nicht gepackt); `ei-api` ist noch von keinem anderen Teil eingebunden, weil die JSON-Ausgabe (Skill- und Buff-Karten) fehlt. Die Auswahl der Felder ist nur durch Tests und die Zähler (4.772 Skills, 999 Traits) belegt, nicht gegen C#-Ausgaben.
+
+## 4.6 Drift-Prüfung
+
+`.github/workflows/data-drift.yml` führt den Dump und alle Generatoren aus und bricht ab, wenn `docs/phase4` oder `rust/ei-data` danach vom Eingecheckten abweichen. Er läuft bei Änderungen am C#-Quelltext, am Extraktor und an den Generatoren sowie wöchentlich. Lokal ist die gleiche Abfolge ohne Abweichung gelaufen (keine geänderten Dateien). Auf GitHub ist der Job **noch nie gelaufen**; ob die Zeilenenden auf `windows-latest` gleich bleiben, ist nicht geprüft.

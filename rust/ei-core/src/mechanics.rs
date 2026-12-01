@@ -794,20 +794,31 @@ fn achievement_row(
 /// one) and which effect it is.
 pub(crate) struct Effect {
     pub(crate) time: i64,
-    src: u64,
-    dst: Option<u64>,
+    pub(crate) src: u64,
+    pub(crate) dst: Option<u64>,
     pub(crate) guid: [u8; 16],
     /// Where the effect is, if it is not around an agent.
     pub(crate) position: Option<[f32; 3]>,
+    /// The time an end record with the same tracking id ends the effect (`DynamicEndTime`).
+    pub(crate) end: Option<i64>,
 }
 
 /// The effects of the log (`EffectEvent`s): the records that start an effect, with the GUID the
 /// log assigns to the effect id. Effects on a moving platform are dropped like in C#.
 pub(crate) fn effect_records(kept: &Kept) -> Vec<Effect> {
+    effect_records_tracked(kept)
+        .into_iter()
+        .map(|(effect, _)| effect)
+        .collect()
+}
+
+/// The effects with the tracking id of the record that created them.
+fn effect_records_tracked(kept: &Kept) -> Vec<(Effect, u32)> {
     let guids: HashMap<u32, [u8; 16]> = kept
         .events
         .iter()
-        .filter(|e| e.state_change == sc::ID_TO_GUID)
+        // only the effect content (`ContentLocal.Effect`), the ids of skills and markers collide
+        .filter(|e| e.state_change == sc::ID_TO_GUID && e.overstack_value.to_le_bytes()[0] == 0)
         .map(|e| (e.skill_id, crate::encounter::record_guid(e)))
         .collect();
     let redirect = |a: u64| *kept.agent_redirection.get(&a).unwrap_or(&a);
@@ -841,15 +852,65 @@ pub(crate) fn effect_records(kept: &Kept) -> Vec<Effect> {
                 }
                 _ => None,
             };
-            Some(Effect {
-                time: e.time,
-                src: redirect(e.src_agent),
-                dst,
-                guid: *guids.get(&e.skill_id)?,
-                position,
-            })
+            Some((
+                Effect {
+                    time: e.time,
+                    src: redirect(e.src_agent),
+                    dst,
+                    guid: *guids.get(&e.skill_id)?,
+                    position,
+                    end: None,
+                },
+                effect_tracking_id(e),
+            ))
         })
         .collect()
+}
+
+/// The tracking id of an effect record (0 if it has none): the bytes of four fields for the
+/// effect of state change 51 and its end, the padding for the others.
+fn effect_tracking_id(e: &evtc_ingest::CombatRecord) -> u32 {
+    match e.state_change {
+        sc::EFFECT_51 => {
+            u32::from_le_bytes([e.is_buff_remove, e.is_ninety, e.is_fifty, e.is_moving])
+        }
+        sc::EFFECT_GROUND_CREATE
+        | sc::EFFECT_GROUND_REMOVE
+        | sc::EFFECT_AGENT_CREATE
+        | sc::EFFECT_AGENT_REMOVE => e.pad,
+        _ => 0,
+    }
+}
+
+/// `effect_records` with the end times from the end records (`EffectEvent.SetDynamicEndTime`): an
+/// end record ends the last effect of its tracking id that started before it, if that has no end.
+pub(crate) fn effect_records_with_ends(kept: &Kept) -> Vec<Effect> {
+    let tracked = effect_records_tracked(kept);
+    let mut by_tracking: HashMap<u32, Vec<usize>> = HashMap::new();
+    for (i, (_, tracking)) in tracked.iter().enumerate() {
+        if *tracking != 0 {
+            by_tracking.entry(*tracking).or_default().push(i);
+        }
+    }
+    let mut effects: Vec<Effect> = tracked.into_iter().map(|(effect, _)| effect).collect();
+    for e in &kept.events {
+        let is_end = match e.state_change {
+            sc::EFFECT_51 => e.skill_id == 0,
+            sc::EFFECT_GROUND_REMOVE | sc::EFFECT_AGENT_REMOVE => true,
+            _ => false,
+        };
+        let tracking = effect_tracking_id(e);
+        if !is_end || tracking == 0 {
+            continue;
+        }
+        if let Some(list) = by_tracking.get(&tracking)
+            && let Some(&i) = list.iter().rev().find(|&&i| effects[i].time <= e.time)
+            && effects[i].end.is_none()
+        {
+            effects[i].end = Some(e.time);
+        }
+    }
+    effects
 }
 
 /// Name `FindActor` gives the environment, which effects without an agent belong to.

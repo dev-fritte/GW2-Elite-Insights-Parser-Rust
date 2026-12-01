@@ -31,6 +31,8 @@ pub fn compare_log(
     let analysis = analyze_damage(data, api, timing).map_err(|e| e.to_string())?;
     let duration = analysis.duration;
     compare_mechanics(&analysis, reference, label, stats);
+    compare_mods(&analysis, reference, label, stats);
+    compare_instants(&analysis, reference, label, stats);
     let players = &analysis.players;
     let theirs_all = reference
         .get("players")
@@ -707,6 +709,256 @@ fn compare_mechanics(
                 s.examples.push(format!(
                     "{label} {name}: rust {ours:?} reference {expected:?}"
                 ));
+            }
+        }
+    }
+}
+
+/// One entry of `damageModifiers` (or one target of `damageModifiersTarget`): modifier id to the
+/// numbers of the first phase.
+fn reference_mods(list: &Value) -> BTreeMap<i64, (i64, i64, f64, i64)> {
+    let mut out = BTreeMap::new();
+    for entry in list.as_array().into_iter().flatten() {
+        let Some(id) = entry.get("id").and_then(Value::as_i64) else {
+            continue;
+        };
+        let Some(first) = entry
+            .get("damageModifiers")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+        else {
+            continue;
+        };
+        let int = |k: &str| first.get(k).and_then(Value::as_i64).unwrap_or(0);
+        out.insert(
+            id,
+            (
+                int("hitCount"),
+                int("totalHitCount"),
+                first
+                    .get("damageGain")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0),
+                int("totalDamage"),
+            ),
+        );
+    }
+    out
+}
+
+/// Compares the outgoing damage modifiers of the players (whole fight, all foes and each target).
+#[allow(clippy::too_many_lines)]
+fn compare_mods(
+    analysis: &ei_core::pipeline::DamageAnalysis,
+    reference: &Value,
+    label: &str,
+    stats: &mut BTreeMap<&'static str, DamageStats>,
+) {
+    let theirs_all = reference
+        .get("players")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for ours in &analysis.players {
+        let Some(theirs) = theirs_all.iter().find(|p| {
+            p.get("account").and_then(Value::as_str).is_some_and(|a| {
+                a == ours.player.account || a.trim_start_matches(':') == ours.player.account
+            })
+        }) else {
+            continue;
+        };
+        for (name, mine, key) in [
+            ("boon graph", &ours.mods.boons, "boonsStates"),
+            ("condition graph", &ours.mods.conditions, "conditionsStates"),
+        ] {
+            let expected: Vec<(i64, i64)> = theirs
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|p| Some((p.get(0)?.as_i64()?, p.get(1)?.as_i64()?)))
+                .collect();
+            let ours_pairs: Vec<(i64, i64)> = to_changes(mine);
+            let s = stats.entry(name).or_default();
+            s.compared += 1;
+            if expected != ours_pairs {
+                s.mismatches += 1;
+                let at = expected
+                    .iter()
+                    .zip(&ours_pairs)
+                    .position(|(a, b)| a != b)
+                    .unwrap_or(expected.len().min(ours_pairs.len()));
+                if s.examples.len() < 5000 {
+                    s.examples.push(format!(
+                        "{label} {}: first difference at {at}: core {:?} reference {:?} ({} against {} changes)",
+                        ours.player.character,
+                        ours_pairs.get(at),
+                        expected.get(at),
+                        ours_pairs.len(),
+                        expected.len()
+                    ));
+                }
+            }
+        }
+        let mut scopes: Vec<(
+            &'static str,
+            &[ei_core::damage_mods::ModStat],
+            BTreeMap<i64, _>,
+        )> = vec![(
+            "mods",
+            &ours.mods.all,
+            reference_mods(theirs.get("damageModifiers").unwrap_or(&Value::Null)),
+        )];
+        let per_target = theirs
+            .get("damageModifiersTarget")
+            .and_then(Value::as_array)
+            .filter(|t| t.len() == ours.mods.per_target.len());
+        if let Some(per_target) = per_target {
+            for (t, list) in per_target.iter().enumerate() {
+                scopes.push((
+                    "mods target",
+                    &ours.mods.per_target[t],
+                    reference_mods(list),
+                ));
+            }
+        }
+        for (name, mine, reference_stats) in scopes {
+            let note = format!("{label} {}", ours.player.character);
+            // every computed modifier against the reference
+            for stat in mine {
+                let s = stats.entry(name).or_default();
+                s.compared += 1;
+                let bad = match reference_stats.get(&i64::from(stat.id)) {
+                    None => Some("not in the reference".to_owned()),
+                    Some(&(hits, total_hits, gain, total)) => {
+                        if hits != stat.hits
+                            || total_hits != stat.total_hits
+                            || total != stat.total_damage
+                            || (gain - stat.gain).abs() > 0.0015
+                        {
+                            Some(format!(
+                                "core {}/{} gain {} of {}, reference {hits}/{total_hits} gain {gain} of {total}",
+                                stat.hits, stat.total_hits, stat.gain, stat.total_damage
+                            ))
+                        } else {
+                            None
+                        }
+                    }
+                };
+                if let Some(text) = bad {
+                    s.mismatches += 1;
+                    if s.examples.len() < 5000 {
+                        s.examples.push(format!(
+                            "{note}: {} ({}) {text}",
+                            stat.id,
+                            ei_data::damage_modifiers::DAMAGE_MODIFIERS[stat.index].name
+                        ));
+                    }
+                }
+            }
+            // modifiers the core computes but found no effect for, the reference has one
+            for id in reference_stats.keys() {
+                let known = i32::try_from(*id).is_ok_and(|i| ours.mods.computed.contains(&i));
+                if known && !mine.iter().any(|m| i64::from(m.id) == *id) {
+                    let s = stats.entry(name).or_default();
+                    s.compared += 1;
+                    s.mismatches += 1;
+                    if s.examples.len() < 5000 {
+                        s.examples.push(format!("{note}: {id} missing in the core"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The graph as the JSON has it: one entry per segment (also the empty first one).
+fn to_changes(graph: &[ei_core::damage_mods::Seg]) -> Vec<(i64, i64)> {
+    graph
+        .iter()
+        .map(|&(start, _, value)| (start, i64::from(value)))
+        .collect()
+}
+
+/// Compares the instant casts of the ported finders with the casts of length 0 in `rotation`, for
+/// the skills all of whose finders are ported.
+fn compare_instants(
+    analysis: &ei_core::pipeline::DamageAnalysis,
+    reference: &Value,
+    label: &str,
+    stats: &mut BTreeMap<&'static str, DamageStats>,
+) {
+    let theirs_all = reference
+        .get("players")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let comparable = &analysis.instant_casts.comparable;
+    for ours in &analysis.players {
+        let Some(theirs) = theirs_all.iter().find(|p| {
+            p.get("account").and_then(Value::as_str).is_some_and(|a| {
+                a == ours.player.account || a.trim_start_matches(':') == ours.player.account
+            })
+        }) else {
+            continue;
+        };
+        let mut expected: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+        for entry in theirs
+            .get("rotation")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(id) = entry.get("id").and_then(Value::as_i64) else {
+                continue;
+            };
+            if !comparable.contains(&id) {
+                continue;
+            }
+            for skill in entry
+                .get("skills")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if skill.get("duration").and_then(Value::as_i64) == Some(0)
+                    && let Some(time) = skill.get("castTime").and_then(Value::as_i64)
+                {
+                    expected.entry(id).or_default().push(time);
+                }
+            }
+        }
+        let mut mine: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+        for cast in &analysis.instant_casts.casts {
+            // the rotation lists the casts inside of the fight
+            if cast.caster == ours.player.address
+                && comparable.contains(&cast.skill)
+                && (0..=analysis.duration).contains(&cast.time)
+            {
+                mine.entry(cast.skill).or_default().push(cast.time);
+            }
+        }
+        let skills: std::collections::BTreeSet<i64> =
+            expected.keys().chain(mine.keys()).copied().collect();
+        for skill in skills {
+            let mut a = mine.get(&skill).cloned().unwrap_or_default();
+            let mut b = expected.get(&skill).cloned().unwrap_or_default();
+            a.sort_unstable();
+            b.sort_unstable();
+            let s = stats.entry("instant casts").or_default();
+            s.compared += 1;
+            if a != b {
+                s.mismatches += 1;
+                if s.examples.len() < 5000 {
+                    s.examples.push(format!(
+                        "{label} {}: skill {skill}: core {} casts, reference {} (first difference {:?} / {:?})",
+                        ours.player.character,
+                        a.len(),
+                        b.len(),
+                        a.iter().zip(&b).find(|(x, y)| x != y).map(|p| *p.0),
+                        a.iter().zip(&b).find(|(x, y)| x != y).map(|p| *p.1),
+                    ));
+                }
             }
         }
     }

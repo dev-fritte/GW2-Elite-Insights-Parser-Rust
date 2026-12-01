@@ -2,7 +2,9 @@
 //! Constants generated from the C# ID files.
 
 pub mod buffs;
+pub mod damage_modifiers;
 pub mod effect_guids;
+pub mod instant_casts;
 pub mod marker_guids;
 pub mod mechanics;
 pub mod skill_ids;

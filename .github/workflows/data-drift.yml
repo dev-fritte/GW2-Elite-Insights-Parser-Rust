@@ -1,0 +1,65 @@
+name: Data Drift
+
+# Plan 4.6: the tables of rust/ei-data are generated from the C# parser (IDs, GUIDs, buffs, damage
+# modifiers, instant cast finders). This job runs the extractors again and fails when the committed
+# tables differ, so a change of the C# side cannot go unnoticed in the Rust side.
+
+on:
+  push:
+    branches: [ master ]
+    paths:
+      - 'GW2EI.Library/**'
+      - 'GW2EI.Executables/GW2EI.Tests/GW2EIParserReference/**'
+      - 'tools/gen/**'
+      - 'docs/phase4/**'
+      - 'docs/phase7/*.tsv'
+      - 'rust/ei-data/**'
+      - '.github/workflows/data-drift.yml'
+  pull_request:
+    branches: [ master ]
+    paths:
+      - 'GW2EI.Library/**'
+      - 'GW2EI.Executables/GW2EI.Tests/GW2EIParserReference/**'
+      - 'tools/gen/**'
+      - 'docs/phase4/**'
+      - 'docs/phase7/*.tsv'
+      - 'rust/ei-data/**'
+      - '.github/workflows/data-drift.yml'
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+jobs:
+  drift:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # writes buffs.tsv, damage-modifiers.tsv and instant-cast-finders.tsv by reflection
+      - name: Dump the data tables of the C# parser
+        run: dotnet run -c Release --project GW2EI.Executables/GW2EI.Tests/GW2EIParserReference -- --dump-data docs/phase4
+
+      - name: Generate the Rust tables
+        shell: pwsh
+        run: |
+          ./tools/gen/Gen-Ids.ps1
+          ./tools/gen/Gen-Buffs.ps1
+          ./tools/gen/Gen-Rules.ps1
+          ./tools/gen/Gen-Mechanics.ps1
+          ./tools/gen/Gen-Targets.ps1
+
+      - name: Fail on drift
+        shell: bash
+        run: |
+          git add --intent-to-add --all
+          if ! git diff --exit-code --stat -- docs/phase4 rust/ei-data; then
+            echo "::error::The data tables differ from the C# parser. Run the extractors (see docs/phase4/STATUS.md) and commit the result."
+            exit 1
+          fi
