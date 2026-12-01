@@ -17,6 +17,7 @@ use ei_data::instant_casts::{
 };
 
 use crate::buff_events::LogContext;
+use crate::generated::state_change as sc;
 use crate::mechanics::Effect;
 use crate::players::Player;
 use facts::{EffectRow, Facts, SERVER_DELAY};
@@ -81,7 +82,10 @@ fn supported(def: &InstantCastDef) -> bool {
         FinderKind::BuffGainCastFinder
         | FinderKind::BuffGiveCastFinder
         | FinderKind::BuffLossCastFinder => matches!(def.trigger, Trigger::Buff(_)),
-        FinderKind::DamageCastFinder | FinderKind::BreakbarDamageCastFinder => {
+        FinderKind::DamageCastFinder
+        | FinderKind::BreakbarDamageCastFinder
+        | FinderKind::EXTHealingCastFinder
+        | FinderKind::EXTBarrierCastFinder => {
             matches!(def.trigger, Trigger::Damage(_))
         }
         FinderKind::EffectCastFinder
@@ -93,7 +97,7 @@ fn supported(def: &InstantCastDef) -> bool {
         }
         FinderKind::MinionCastCastFinder => matches!(def.trigger, Trigger::MinionSkill(_)),
         FinderKind::MissileCastFinder => matches!(def.trigger, Trigger::Missile(_)),
-        _ => false,
+        FinderKind::EngineerKitFinder => false,
     };
     kind_known
         && def.species_redirect == 0
@@ -101,8 +105,16 @@ fn supported(def: &InstantCastDef) -> bool {
         && !def.enables.contains(&Enable::NoMissiles)
 }
 
+/// What kinds of data the log has (`CombatData.HasEffectData`, `HasEXTHealing`, `HasEXTBarrier`).
+#[derive(Clone, Copy)]
+struct Data {
+    effects: bool,
+    healing: bool,
+    barrier: bool,
+}
+
 /// `InstantCastFinder.Available` and the enable conditions.
-fn available(def: &InstantCastDef, gw2_build: u64, evtc_build: i32, has_effects: bool) -> bool {
+fn available(def: &InstantCastDef, gw2_build: u64, evtc_build: i32, data: Data) -> bool {
     let effect_kind = matches!(
         def.kind,
         FinderKind::EffectCastFinder
@@ -113,8 +125,10 @@ fn available(def: &InstantCastDef, gw2_build: u64, evtc_build: i32, has_effects:
         && gw2_build >= def.min_build
         && evtc_build < def.max_evtc_build
         && evtc_build >= def.min_evtc_build
-        && (!effect_kind || has_effects)
-        && !(def.enables.contains(&Enable::NoEffects) && has_effects)
+        && (!effect_kind || data.effects)
+        && (def.kind != FinderKind::EXTHealingCastFinder || data.healing)
+        && (def.kind != FinderKind::EXTBarrierCastFinder || data.barrier)
+        && !(def.enables.contains(&Enable::NoEffects) && data.effects)
 }
 
 /// The finders of the log: the generic ones, those of the base professions and of the
@@ -123,7 +137,7 @@ fn active_finders(
     players: &[Player],
     gw2_build: u64,
     evtc_build: i32,
-    has_effects: bool,
+    data: Data,
 ) -> Vec<&'static InstantCastDef> {
     let specs: HashSet<&str> = players.iter().map(|p| p.profession.as_str()).collect();
     let bases: HashSet<&str> = players
@@ -132,7 +146,7 @@ fn active_finders(
         .collect();
     INSTANT_CASTS
         .iter()
-        .filter(|d| available(d, gw2_build, evtc_build, has_effects))
+        .filter(|d| available(d, gw2_build, evtc_build, data))
         .filter(|d| {
             let owner = d.list.split('.').next().unwrap_or("");
             match owner.strip_suffix("Helper") {
@@ -362,6 +376,28 @@ fn records_of(def: &InstantCastDef, facts: &Facts<'_>) -> Vec<(usize, Source)> {
                     .collect()
             })
             .unwrap_or_default(),
+        (
+            FinderKind::EXTHealingCastFinder | FinderKind::EXTBarrierCastFinder,
+            Trigger::Damage(d),
+        ) => {
+            // `HealingStatsExtensionHandler.SanitizeForSrc`: the casters that run the addon
+            let source = if def.kind == FinderKind::EXTHealingCastFinder {
+                &facts.heals
+            } else {
+                &facts.barriers
+            };
+            let list = source.get(&d).cloned().unwrap_or_default();
+            let peers: HashSet<u64> = list
+                .iter()
+                .filter(|r| r.src_is_peer)
+                .map(|r| r.from)
+                .collect();
+            list.iter()
+                .enumerate()
+                .filter(|(_, r)| r.src_is_peer && peers.contains(&r.from))
+                .map(|(i, r)| (i, Source::new(r.time, r.from, r.from)))
+                .collect()
+        }
         (FinderKind::BreakbarDamageCastFinder, Trigger::Damage(d)) => facts
             .breakbar_hits
             .get(&d)
@@ -468,8 +504,22 @@ pub(crate) fn compute(
     species: &HashMap<u64, u32>,
 ) -> InstantCasts {
     let kept = ctx.kept;
-    let has_effects = !effects.is_empty();
-    let finders = active_finders(players, ctx.gw2_build, kept.version.build, has_effects);
+    let has_ext = |barrier: bool| {
+        kept.events.iter().any(|e| {
+            matches!(e.state_change, sc::EXTENSION | sc::EXTENSION_COMBAT)
+                && e.pad == 0x9c9b_3c99
+                && e.src_agent != 0
+                && (e.is_shields > 0) == barrier
+                && ((e.is_buff == 0 && e.value < 0)
+                    || (e.is_buff != 0 && e.value == 0 && e.buff_dmg < 0))
+        })
+    };
+    let data = Data {
+        effects: !effects.is_empty(),
+        healing: has_ext(false),
+        barrier: has_ext(true),
+    };
+    let finders = active_finders(players, ctx.gw2_build, kept.version.build, data);
     let player_addresses: HashSet<u64> = players.iter().map(|p| p.address).collect();
     let mut result = InstantCasts::default();
     // Weavers have their attunement buffs rewritten in the combat data
@@ -483,16 +533,6 @@ pub(crate) fn compute(
         if supported(def) && !rewritten {
             ported.push(def);
         } else {
-            unknown.insert(def.skill);
-        }
-    }
-    // the finders of the extensions (healing, barrier) are switched by data this module does not
-    // read: the skills they cast are not known
-    for def in active_finders(players, ctx.gw2_build, kept.version.build, false) {
-        if matches!(
-            def.kind,
-            FinderKind::EXTBarrierCastFinder | FinderKind::EXTHealingCastFinder
-        ) {
             unknown.insert(def.skill);
         }
     }

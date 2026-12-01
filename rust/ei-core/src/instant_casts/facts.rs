@@ -58,6 +58,18 @@ pub(super) struct MissileRec {
     pub target: u64,
 }
 
+/// A record of the healing extension: a heal or a barrier.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ExtRec {
+    pub time: i64,
+    pub from: u64,
+    /// `SrcIsPeer`: the source runs the addon.
+    pub src_is_peer: bool,
+}
+
+/// The signature of the healing stats extension.
+const EXT_HEALING_STATS: u32 = 0x9c9b_3c99;
+
 /// The records of the log the finders look at.
 pub(super) struct Facts<'a> {
     pub specs: HashMap<u64, &'a str>,
@@ -76,6 +88,10 @@ pub(super) struct Facts<'a> {
     pub breakbar_hits: HashMap<i64, Vec<HitRec>>,
     pub casts: HashMap<i64, Vec<CastRec>>,
     pub missiles: HashMap<i64, Vec<MissileRec>>,
+    /// The healing records of the extension by skill.
+    pub heals: HashMap<i64, Vec<ExtRec>>,
+    /// The barrier records of the extension by skill.
+    pub barriers: HashMap<i64, Vec<ExtRec>>,
     /// The weapon swaps of an agent: time.
     pub swaps: HashMap<u64, Vec<i64>>,
     /// Minions that spawned: (species, master, time).
@@ -83,6 +99,7 @@ pub(super) struct Facts<'a> {
 }
 
 impl<'a> Facts<'a> {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn new(
         ctx: &LogContext<'a>,
         players: &'a [Player],
@@ -117,6 +134,8 @@ impl<'a> Facts<'a> {
             breakbar_hits: HashMap::new(),
             casts: HashMap::new(),
             missiles: HashMap::new(),
+            heals: HashMap::new(),
+            barriers: HashMap::new(),
             swaps: HashMap::new(),
             minion_spawns: Vec::new(),
         };
@@ -135,6 +154,33 @@ impl<'a> Facts<'a> {
             };
             match e.state_change {
                 sc::SPAWN if e.src_agent != 0 => facts.spawns.push((src, time)),
+                // `HealingStatsExtensionHandler.InsertEIExtensionEvent`
+                sc::EXTENSION | sc::EXTENSION_COMBAT
+                    if e.pad == EXT_HEALING_STATS && e.src_agent != 0 && e.is_shields == 0 =>
+                {
+                    let heal = (e.is_buff == 0 && e.value < 0)
+                        || (e.is_buff != 0 && e.value == 0 && e.buff_dmg < 0);
+                    if heal {
+                        facts
+                            .heals
+                            .entry(id)
+                            .or_default()
+                            .push(ext_rec(e, time, src));
+                    }
+                }
+                sc::EXTENSION | sc::EXTENSION_COMBAT
+                    if e.pad == EXT_HEALING_STATS && e.src_agent != 0 && e.is_shields > 0 =>
+                {
+                    let barrier = (e.is_buff == 0 && e.value < 0)
+                        || (e.is_buff != 0 && e.value == 0 && e.buff_dmg < 0);
+                    if barrier {
+                        facts
+                            .barriers
+                            .entry(id)
+                            .or_default()
+                            .push(ext_rec(e, time, src));
+                    }
+                }
                 sc::MISSILE_CREATE if e.src_agent != 0 => {
                     facts.missiles.entry(id).or_default().push(MissileRec {
                         time,
@@ -414,4 +460,20 @@ fn animated_casts(ctx: &LogContext<'_>, players: &[Player]) -> HashMap<i64, Vec<
         list.sort_by_key(|c| c.time);
     }
     result
+}
+
+/// An extension record with the flags of the healing extension (`EXTHealingExtensionEvent`).
+fn ext_record_flags(e: &evtc_ingest::CombatRecord) -> bool {
+    // bit 7: the source is a peer, bit 6: the destination is; with neither the source is
+    let src = e.is_offcycle & 0x80 > 0;
+    let dst = e.is_offcycle & 0x40 > 0;
+    src || !dst
+}
+
+fn ext_rec(e: &evtc_ingest::CombatRecord, time: i64, from: u64) -> ExtRec {
+    ExtRec {
+        time,
+        from,
+        src_is_peer: ext_record_flags(e),
+    }
 }
