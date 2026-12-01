@@ -181,6 +181,7 @@ impl<'a> Facts<'a> {
                 _ => {}
             }
         }
+        facts.casts = animated_casts(ctx, players);
         facts
     }
 
@@ -311,4 +312,99 @@ impl<'a> Facts<'a> {
                 .any(|e| e.2 == Some(agent) && (time - e.0).abs() < epsilon)
         })
     }
+}
+
+/// `CombatEventFactory.CreateCastEvents`: the animated casts of the log by skill. The start and
+/// end records of an agent and a skill are paired in the order of the log. A start without an end
+/// lasts as long as expected and is cut at the end of the log and at the next cast of the agent;
+/// an end without a start (an animation from before the log) is not ported. Casts of players of
+/// one millisecond or less are dropped.
+fn animated_casts(ctx: &LogContext<'_>, players: &[Player]) -> HashMap<i64, Vec<CastRec>> {
+    type Records<'r> = Vec<&'r evtc_ingest::CombatRecord>;
+    let kept = ctx.kept;
+    let redirect = |a: u64| *kept.agent_redirection.get(&a).unwrap_or(&a);
+    let offset = ctx.time_offset;
+    let log_end = kept.events.iter().map(|e| e.time).max().unwrap_or(0) - offset;
+    let is_player: std::collections::HashSet<u64> = players.iter().map(|p| p.address).collect();
+    let mut by_agent: HashMap<u64, HashMap<u32, Records<'_>>> = HashMap::new();
+    for e in &kept.events {
+        if matches!(e.state_change, sc::ANIMATION_START | sc::ANIMATION_STOP) && e.src_agent != 0 {
+            by_agent
+                .entry(redirect(e.src_agent))
+                .or_default()
+                .entry(e.skill_id)
+                .or_default()
+                .push(e);
+        }
+    }
+    let target = |r: &evtc_ingest::CombatRecord| {
+        if r.dst_agent == 0 {
+            0
+        } else {
+            redirect(r.dst_agent)
+        }
+    };
+    let mut result: HashMap<i64, Vec<CastRec>> = HashMap::new();
+    for (agent, skills) in by_agent {
+        // (skill, cast, whether the end is known)
+        let mut casts: Vec<(i64, CastRec, bool)> = Vec::new();
+        for (skill, records) in skills {
+            let skill = i64::from(skill);
+            let open = |s: &evtc_ingest::CombatRecord| {
+                let time = s.time - offset;
+                let cast = CastRec {
+                    time,
+                    end: (time + i64::from(s.buff_dmg)).min(log_end),
+                    caster: agent,
+                    target: target(s),
+                };
+                (skill, cast, false)
+            };
+            let mut start: Option<&evtc_ingest::CombatRecord> = None;
+            for r in records {
+                if r.state_change == sc::ANIMATION_START {
+                    if let Some(s) = start {
+                        casts.push(open(s));
+                    }
+                    start = Some(r);
+                } else if let Some(s) = start.take() {
+                    // the actual duration of the end record, unless it is far from the time
+                    // between the records
+                    let mut duration = i64::from(r.value);
+                    let between = r.time - s.time;
+                    if (duration - between).abs() > SERVER_DELAY {
+                        duration = between;
+                    }
+                    let time = s.time - offset;
+                    let cast = CastRec {
+                        time,
+                        end: time + duration,
+                        caster: agent,
+                        target: target(s),
+                    };
+                    casts.push((skill, cast, true));
+                }
+            }
+            if let Some(s) = start {
+                casts.push(open(s));
+            }
+        }
+        if is_player.contains(&agent) {
+            casts.retain(|(_, c, _)| c.end - c.time > 1);
+        }
+        casts.sort_by_key(|(_, c, _)| c.time);
+        for i in 0..casts.len().saturating_sub(1) {
+            let next = casts[i + 1].1.time + SERVER_DELAY;
+            if !casts[i].2 && casts[i].1.end > next {
+                casts[i].1.end = next;
+            }
+        }
+        for (skill, cast, _) in casts {
+            result.entry(skill).or_default().push(cast);
+        }
+    }
+    for list in result.values_mut() {
+        list.sort_by_key(|c| c.time);
+    }
+    result
 }

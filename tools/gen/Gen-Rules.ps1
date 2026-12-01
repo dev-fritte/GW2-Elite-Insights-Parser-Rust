@@ -169,6 +169,8 @@ pub enum Check {
     SecondarySameSrc { effect: [u8; 16], offset: i64, epsilon: i64 },
     /// No other effect of the same caster starts at the time and place.
     NoSecondarySameSrcSamePosition { effect: [u8; 16], offset: i64, epsilon: i64 },
+    /// The source agent is not casting the skill at the time of the effect (`UsingNoAnimatedCastChecker`).
+    NoAnimatedCast { skill: i64, offset: i64, epsilon: i64 },
     /// A delegate written inline in the C# list, or a helper this table does not know.
     Other,
 }
@@ -232,6 +234,8 @@ function Check-Code([string]$item) {
         'UsingIsAroundDstChecker' { return 'Check::IsAroundDst' }
         'UsingNotIsAroundDstChecker' { return 'Check::NotIsAroundDst' }
         'UsingSecondaryEffectSameSrcChecker' { return "Check::SecondarySameSrc { effect: [$(Guid-Bytes $kv['effect'])], offset: $($kv['timeOffset']), epsilon: $($kv['epsilon']) }" }
+        'UsingNoAnimatedCastChecker' { return "Check::NoAnimatedCast { skill: $($kv['skillID']), offset: $($kv['timeOffset']), epsilon: $($kv['epsilon']) }" }
+        '.ctor' { if ($kv.ContainsKey('baseSkillID')) { return "Check::NoAnimatedCast { skill: $($kv['baseSkillID']), offset: 0, epsilon: 10 }" } else { return 'Check::Other' } }
         'UsingNoSecondaryEffectSameSrcCheckerOnSamePosition' { return "Check::NoSecondarySameSrcSamePosition { effect: [$(Guid-Bytes $kv['effect'])], offset: $($kv['timeOffset']), epsilon: $($kv['epsilon']) }" }
         default { return 'Check::Other' }
     }
@@ -266,7 +270,7 @@ foreach ($r in $rows) {
             $trigger = $t
         }
     }
-    $checks = (($r.CheckerList -split ';') | Where-Object { $_ -and $_ -notmatch '^\.ctor\(' } | ForEach-Object { Check-Code $_ }) -join ', '
+    $checks = (($r.CheckerList -split ';') | Where-Object { $_ -and $_ -notmatch '^\.ctor\((\)|speciesID)' } | ForEach-Object { Check-Code $_ }) -join ', '
     $enables = (($r.EnableList -split ';') | Where-Object { $_ -and $_ -ne '.ctor()' } | ForEach-Object { if ($_ -eq 'UsingDisableWithEffectData()') { 'Enable::NoEffects' } else { 'Enable::NoMissiles' } }) -join ', '
     $swap = if ($r.Swap) { $r.Swap } else { 'None' }
     $na = if ($r.NotAccurate -eq '1') { 'true' } else { 'false' }

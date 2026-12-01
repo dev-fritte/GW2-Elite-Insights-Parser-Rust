@@ -86,7 +86,9 @@ fn supported(def: &InstantCastDef) -> bool {
             Trigger::Buff(_)
         ) | (FinderKind::DamageCastFinder, Trigger::Damage(_))
             | (
-                FinderKind::EffectCastFinder | FinderKind::EffectCastFinderByDst,
+                FinderKind::EffectCastFinder
+                    | FinderKind::EffectCastFinderByDst
+                    | FinderKind::BandTogetherCastFinder,
                 Trigger::Effect(_)
             )
             | (
@@ -97,6 +99,7 @@ fn supported(def: &InstantCastDef) -> bool {
                 FinderKind::MinionSpawnCastFinder,
                 Trigger::Species(_) | Trigger::SpeciesList(_)
             )
+            | (FinderKind::MinionCastCastFinder, Trigger::MinionSkill(_))
     );
     kind_known
         && def.species_redirect == 0
@@ -108,7 +111,9 @@ fn supported(def: &InstantCastDef) -> bool {
 fn available(def: &InstantCastDef, gw2_build: u64, evtc_build: i32, has_effects: bool) -> bool {
     let effect_kind = matches!(
         def.kind,
-        FinderKind::EffectCastFinder | FinderKind::EffectCastFinderByDst
+        FinderKind::EffectCastFinder
+            | FinderKind::EffectCastFinderByDst
+            | FinderKind::BandTogetherCastFinder
     );
     gw2_build < def.max_build
         && gw2_build >= def.min_build
@@ -181,7 +186,12 @@ impl Source {
 
 impl Facts<'_> {
     fn caster(&self, def: &InstantCastDef, key: u64) -> u64 {
-        if def.minions || def.kind == FinderKind::MinionSpawnCastFinder {
+        if def.minions
+            || matches!(
+                def.kind,
+                FinderKind::MinionSpawnCastFinder | FinderKind::MinionCastCastFinder
+            )
+        {
             self.final_master(key)
         } else {
             key
@@ -247,6 +257,11 @@ impl Facts<'_> {
                             < 1e-6
                 })
             }),
+            Check::NoAnimatedCast {
+                skill,
+                offset,
+                epsilon,
+            } => !self.is_casting(skill, record.src, record.time + offset, epsilon),
             Check::Other => custom::check(def, record, self),
         }
     }
@@ -389,8 +404,21 @@ fn records_of(def: &InstantCastDef, facts: &Facts<'_>) -> Vec<(usize, Source)> {
                 .map(|(i, (_, time, agent))| (i, Source::new(time, agent, agent)))
                 .collect()
         }
+        (FinderKind::MinionCastCastFinder, Trigger::MinionSkill(skill)) => facts
+            .casts
+            .get(&skill)
+            .map(|l| {
+                l.iter()
+                    .enumerate()
+                    .filter(|(_, c)| facts.masters.contains_key(&c.caster))
+                    .map(|(i, c)| (i, Source::new(c.time, c.caster, c.caster)))
+                    .collect()
+            })
+            .unwrap_or_default(),
         (
-            FinderKind::EffectCastFinder | FinderKind::EffectCastFinderByDst,
+            FinderKind::EffectCastFinder
+            | FinderKind::EffectCastFinderByDst
+            | FinderKind::BandTogetherCastFinder,
             Trigger::Effect(guid),
         ) => facts
             .effects
@@ -475,11 +503,14 @@ pub(crate) fn compute(
             {
                 continue;
             }
-            let previous = last
-                .insert(caster, record.time)
-                .unwrap_or(i64::from(i32::MIN));
+            let previous = last.get(&caster).copied().unwrap_or(i64::from(i32::MIN));
             if record.time - previous < def.icd {
+                last.insert(caster, record.time);
                 continue;
+            }
+            // MinionCastCastFinder only remembers the time of the casts it skips
+            if def.kind != FinderKind::MinionCastCastFinder {
+                last.insert(caster, record.time);
             }
             result.casts.push(InstantCast {
                 time: facts.cast_time(def, record.key, record.time),
