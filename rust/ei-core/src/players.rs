@@ -130,7 +130,29 @@ pub fn find_players(
     players
 }
 
-/// `LogLogic.UpdatePlayersSpecAndGroup` for logs that are neither instance nor WvW logs: the
+/// The other agents of the players (the same account, regrouped into one in C#) to the address of
+/// the player.
+#[must_use]
+pub fn account_aliases(agents: AgentTable<'_>, players: &[Player]) -> HashMap<u64, u64> {
+    let mut aliases = HashMap::new();
+    for agent in agents
+        .iter()
+        .filter(|a| agent_kind(*a) == AgentKind::Player)
+    {
+        let account = name_parts(agent)
+            .get(1)
+            .map(|n| n.trim_start_matches(':').to_owned());
+        if let Some(player) = players
+            .iter()
+            .find(|p| Some(&p.account) == account.as_ref() && p.address != agent.address())
+        {
+            aliases.insert(agent.address(), player.address);
+        }
+    }
+    aliases
+}
+
+/// `LogLogic.UpdatePlayersSpecAndGroup` for logs that are neither instance nor `WvW` logs: the
 /// specialisation and the subgroup of a player come from the enter combat record near the start of
 /// the log (the last one up to 5 s after the start), or from the first one if the player appears
 /// later. Times are relative to the encounter start (`offset`).
@@ -162,7 +184,7 @@ pub fn update_spec_and_group(
             .min()
             .unwrap_or(0)
             - offset;
-        let enters = kept
+        let mut enters = kept
             .events
             .iter()
             .filter(|e| e.state_change == crate::generated::state_change::ENTER_COMBAT)
@@ -177,12 +199,12 @@ pub fn update_spec_and_group(
             })
             .filter(|(_, spec, _)| *spec != crate::spec::UNKNOWN_SPEC);
         let chosen = if first_aware > threshold {
-            enters.into_iter().next()
+            enters.next()
         } else {
-            enters.filter(|(time, _, _)| *time <= threshold).last()
+            enters.rfind(|(time, _, _)| *time <= threshold)
         };
         if let Some((_, spec, group)) = chosen {
-            player.profession = spec.to_owned();
+            spec.clone_into(&mut player.profession);
             player.group = group;
         }
     }

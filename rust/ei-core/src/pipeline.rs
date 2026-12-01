@@ -79,7 +79,17 @@ pub fn analyze(data: &[u8], api: &Api) -> Result<Analysis, AnalysisError> {
         header.build(),
         KeepSettings::default(),
     )?;
-    let players = log_players(&evtc, &kept, &api.specs);
+    let mut players = log_players(&evtc, &kept, &api.specs);
+    // the players that did not take part in the fight are left out (`ParsedEvtcLog`)
+    let aliases = crate::players::account_aliases(evtc.agents(), &players);
+    let active = crate::mechanics::active_players(
+        &kept,
+        &players,
+        &crate::encounter::spans(&kept),
+        &aliases,
+    );
+    let mut flags = active.into_iter();
+    players.retain(|_| flags.next().unwrap_or(true));
     Ok(Analysis {
         metadata: extract(&kept, Some(&api.maps)),
         players,

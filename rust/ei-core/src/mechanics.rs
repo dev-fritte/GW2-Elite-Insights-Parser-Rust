@@ -385,8 +385,17 @@ fn merge_lute_waves(groups: &mut Vec<Sequence>, casts: &[i64]) {
 
 /// The players that took part in the fight (`ParsedEvtcLog`: hit or were hit by something not
 /// friendly, or gave a buff to someone else); the others are left out of the player list.
-fn active_players(kept: &Kept, players: &[Player], spans: &HashMap<u64, (i64, i64)>) -> Vec<bool> {
-    let redirect = |a: u64| *kept.agent_redirection.get(&a).unwrap_or(&a);
+/// `aliases` maps the other agents of a player (the same account) to its address.
+pub(crate) fn active_players(
+    kept: &Kept,
+    players: &[Player],
+    spans: &HashMap<u64, (i64, i64)>,
+    aliases: &HashMap<u64, u64>,
+) -> Vec<bool> {
+    let redirect = |a: u64| {
+        let a = *kept.agent_redirection.get(&a).unwrap_or(&a);
+        *aliases.get(&a).unwrap_or(&a)
+    };
     let present: Vec<bool> = players
         .iter()
         .map(|p| spans.get(&p.address).is_none_or(|s| s.1 > 0))
@@ -400,11 +409,13 @@ fn active_players(kept: &Kept, players: &[Player], spans: &HashMap<u64, (i64, i6
         let participates = match e.state_change {
             sc::COMBAT => {
                 e.iff != 0
-                    && if e.is_buff == 0 {
-                        crate::damage::is_direct_hit(e.result)
-                    } else {
-                        crate::damage::is_buff_hit(e.result)
-                    }
+                    // interrupts, killing blows and downs are damage events without damage
+                    && (matches!(e.result, 5 | 8 | 9)
+                        || if e.is_buff == 0 {
+                            crate::damage::is_direct_hit(e.result)
+                        } else {
+                            crate::damage::is_buff_hit(e.result)
+                        })
             }
             _ => false,
         };
@@ -434,7 +445,7 @@ fn missed_buffs(kept: &Kept, players: &[Player], offset: i64, duration: i64) -> 
     let spans = crate::encounter::spans(kept);
     let span_of = |i: usize| spans.get(&players[i].address).copied().unwrap_or((0, 0));
     let owner = owners(kept, players);
-    let active = active_players(kept, players, &spans);
+    let active = active_players(kept, players, &spans, &HashMap::new());
     let index_of = |address: u64| {
         players
             .iter()
@@ -589,7 +600,7 @@ pub fn encounter_mechanics(
     }
     let redirect = |a: u64| *kept.agent_redirection.get(&a).unwrap_or(&a);
     let spans = crate::encounter::spans(kept);
-    let active = active_players(kept, players, &spans);
+    let active = active_players(kept, players, &spans, &HashMap::new());
     let index_of = |address: u64| {
         players
             .iter()
