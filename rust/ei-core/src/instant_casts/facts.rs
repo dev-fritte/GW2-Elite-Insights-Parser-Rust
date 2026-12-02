@@ -586,6 +586,18 @@ fn animated_casts(ctx: &LogContext<'_>, players: &[Player]) -> HashMap<i64, Vec<
                         caster: agent,
                     };
                     casts.push((skill, cast, true));
+                } else {
+                    // an end without a start counts only if the animation began before the log
+                    let duration = i64::from(r.value);
+                    if r.time - duration < 0 {
+                        let time = r.time - duration - offset;
+                        let cast = CastRec {
+                            time,
+                            end: time + duration,
+                            caster: agent,
+                        };
+                        casts.push((skill, cast, true));
+                    }
                 }
             }
             if let Some(s) = start {
