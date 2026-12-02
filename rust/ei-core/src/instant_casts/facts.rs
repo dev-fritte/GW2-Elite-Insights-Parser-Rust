@@ -12,6 +12,8 @@ use crate::players::Player;
 
 /// `ServerDelayConstant`.
 pub(super) const SERVER_DELAY: i64 = 10;
+/// `is_buffremove` of a manual remove (`BuffRemove.Manual`).
+const BUFF_REMOVE_MANUAL: u8 = 3;
 
 /// An effect: time, creator, agent it is around, position and the time it ends (if an end record
 /// says so).
@@ -229,7 +231,12 @@ impl<'a> Facts<'a> {
                     });
                 }
                 // a remove has the agent that loses the buff as its source
-                sc::BUFF_REMOVE_ALL | sc::BUFF_REMOVE_SINGLE if e.src_agent != 0 => {
+                // manual removes (`BuffRemove.Manual`) are their own event in C#
+                sc::BUFF_REMOVE_ALL | sc::BUFF_REMOVE_SINGLE
+                    if e.src_agent != 0
+                        && !(e.state_change == sc::BUFF_REMOVE_SINGLE
+                            && e.is_buff_remove == BUFF_REMOVE_MANUAL) =>
+                {
                     let rec = BuffRec {
                         time,
                         by: dst,
