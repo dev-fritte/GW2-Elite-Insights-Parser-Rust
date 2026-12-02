@@ -58,8 +58,8 @@ Messung (`ei-parity ... --damage`, 103 Logs, Vergleich mit `damageModifiers` und
 
 | Umfang | verglichen | Abweichungen |
 | --- | ---: | ---: |
-| Spieler, alle Gegner | 5.737 | 45 |
-| Spieler je Ziel | 16.346 | 7 |
+| Spieler, alle Gegner | 5.736 | 43 |
+| Spieler je Ziel | 16.343 | 1 |
 | Boon-Graph der Spieler (`boonsStates`) | 950 | 2 |
 | Zustands-Graph der Spieler (`conditionsStates`) | 950 | 0 |
 
@@ -68,7 +68,9 @@ Der erste Stand hatte 214 und 196 Abweichungen. Gefunden wurden drei Ursachen im
 - Die Graphen "Anzahl Boons" und "Anzahl Zustände" werden mit `MergePresenceInto` in der Reihenfolge der Buffs gemischt, und der Zeitbereich des Ergebnisses hängt vom ersten Buff ab. Die Reihenfolge ist die des ersten Datensatzes des Buffs beim Agenten (`BuffResult::first_seq`), nicht die der ID.
 - Ein leerer Graph (Gegner ohne Boons) ist nicht "voll".
 
-Rest: 40 der 45 Abweichungen liegen in Logs mit zusammengeführten Zielen (Deimos, Xera, McLeod, Spukende Statue), wo das Gegnerziel in C# ein anderer Agent ist als im Core (bekannter Punkt der Zielliste, Buffs auf Gegner sind dort nicht verglichen). Zwei Einträge (Ankka, Spieler Traia Seelendieb: Verderbnis, Buff 62653) berechnet der Core, das Referenz-JSON hat sie nicht; Ursache nicht gefunden. Die zwei Boon-Graphen mit Unterschied (10 ms und 2 ms) sind die bekannten Fälle der Heilungs-Logik. Die Behandlung gleicher Zeitpunkte ist gesichert: Wählt man bei einem Treffer genau auf einer Segmentgrenze stets das frühere oder das spätere Segment, steigen die Abweichungen auf über 2.900.
+Spezialisierung und Gruppe der Spieler kommen seit dem 2026-12-02 aus den Enter-Combat-Datensätzen (`LogLogic.UpdatePlayersSpecAndGroup`), und Spieler ohne Beteiligung am Kampf entfallen wie in C#; damit fielen die Abweichungen je Ziel von 7 auf 1 und die für alle Gegner von 45 auf 43. Der Vergleich der Spielerliste (`players`) und der `triggerID` zeigt 0 Abweichungen bei 103 Logs; nicht portiert sind die Zweige für Instanz- und WvW-Logs, Slothasor und unbekannte Begegnungen (der Korpus hat keinen Fall dazu).
+
+Rest: rund 40 der 43 Abweichungen liegen in Logs mit zusammengeführten Zielen (Deimos, Xera, McLeod, Spukende Statue), wo das Gegnerziel in C# ein anderer Agent ist als im Core (bekannter Punkt der Zielliste, Buffs auf Gegner sind dort nicht verglichen). Zwei Einträge (Ankka, Spieler Traia Seelendieb: Verderbnis, Buff 62653) berechnet der Core, das Referenz-JSON hat sie nicht; Ursache nicht gefunden. Die zwei Boon-Graphen mit Unterschied (10 ms und 2 ms) sind die bekannten Fälle der Heilungs-Logik. Die Behandlung gleicher Zeitpunkte ist gesichert: Wählt man bei einem Treffer genau auf einer Segmentgrenze stets das frühere oder das spätere Segment, steigen die Abweichungen auf über 2.900.
 
 **Instant-Cast-Finder (Stand 2026-12-01, `rust/ei-core/src/instant_casts.rs` mit `facts.rs`, `kits.rs` und `custom/`):** alle 663 Finder der Tabelle laufen im Core (ein Test, `every_finder_is_ported`, hält das fest).
 
