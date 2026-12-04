@@ -261,7 +261,9 @@ impl<'a> Facts<'a> {
                             .entry(id)
                             .or_default()
                             .push(HitRec { time, from: src });
-                    } else if classify(e).is_some_and(|ev| !ev.no_damage) {
+                    } else if classify(e).is_some() {
+                        // interrupts, killing blows and downs are damage events without damage
+                        // in C#, so the damage finders see them too
                         facts
                             .hits
                             .entry(id)
