@@ -7,7 +7,7 @@ Stand 2026-11-30, Branch `phase1-ingest`. Crates: `rust/ei-data`, `rust/ei-api`.
 | 4.1 | IDs/GUIDs nach Rust-Konstanten | **erledigt**: `tools/gen/Gen-Ids.ps1` |
 | 4.2 | Buffs | **erledigt**: C#-Dump per Reflection, `tools/gen/Gen-Buffs.ps1` |
 | 4.3 | Mechaniken | **erledigt in Phase 7**: `docs/phase7/mechanics.tsv` mit `tools/gen/Gen-Mechanics.ps1`, die Bedingungen sind als Rust-Code portiert (`docs/phase7/MECHANICS.md`) |
-| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | Tabellen erledigt (`tools/gen/Gen-Rules.ps1`); Auswertung der Modifikatoren für Buffs auf Spieler und Gegner portiert (99,2 % identisch), alle 663 Instant-Cast-Finder (99,98 % der Vergleiche identisch), die Delegaten nicht, siehe unten |
+| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | Tabellen erledigt (`tools/gen/Gen-Rules.ps1`); Auswertung der Modifikatoren für Buffs auf Spieler und Gegner portiert (im Vergleich ohne Abweichung), alle 663 Instant-Cast-Finder (99,98 % der Vergleiche identisch), die Delegaten nicht, siehe unten |
 | 4.5 | API-Daten als `rkyv` | **erledigt und gemessen**: Crate `ei-api`, siehe unten |
 | 4.6 | CI-Drift-Pruefung | **Job geschrieben, auf GitHub noch nie gelaufen**: `.github/workflows/data-drift.yml` |
 
@@ -58,8 +58,8 @@ Messung (`ei-parity ... --damage`, 103 Logs, Vergleich mit `damageModifiers` und
 
 | Umfang | verglichen | Abweichungen |
 | --- | ---: | ---: |
-| Spieler, alle Gegner | 5.736 | 43 |
-| Spieler je Ziel | 16.343 | 1 |
+| Spieler, alle Gegner | 5.736 | 0 |
+| Spieler je Ziel | 16.343 | 0 |
 | Boon-Graph der Spieler (`boonsStates`) | 950 | 2 |
 | Zustands-Graph der Spieler (`conditionsStates`) | 950 | 0 |
 
@@ -70,7 +70,13 @@ Der erste Stand hatte 214 und 196 Abweichungen. Gefunden wurden drei Ursachen im
 
 Spezialisierung und Gruppe der Spieler kommen seit dem 2026-12-02 aus den Enter-Combat-Datensätzen (`LogLogic.UpdatePlayersSpecAndGroup`), und Spieler ohne Beteiligung am Kampf entfallen wie in C#; damit fielen die Abweichungen je Ziel von 7 auf 1 und die für alle Gegner von 45 auf 43. Der Vergleich der Spielerliste (`players`) und der `triggerID` zeigt 0 Abweichungen bei 103 Logs; nicht portiert sind die Zweige für Instanz- und WvW-Logs, Slothasor und unbekannte Begegnungen (der Korpus hat keinen Fall dazu).
 
-Rest: rund 40 der 43 Abweichungen liegen in Logs mit zusammengeführten Zielen (Deimos, Xera, McLeod, Spukende Statue), wo das Gegnerziel in C# ein anderer Agent ist als im Core (bekannter Punkt der Zielliste, Buffs auf Gegner sind dort nicht verglichen). Zwei Einträge (Ankka, Spieler Traia Seelendieb: Verderbnis, Buff 62653) berechnet der Core, das Referenz-JSON hat sie nicht; Ursache nicht gefunden. Die zwei Boon-Graphen mit Unterschied (10 ms und 2 ms) sind die bekannten Fälle der Heilungs-Logik. Die Behandlung gleicher Zeitpunkte ist gesichert: Wählt man bei einem Treffer genau auf einer Segmentgrenze stets das frühere oder das spätere Segment, steigen die Abweichungen auf über 2.900.
+Seit dem 2026-12-04 zeigen die Modifikatoren im Vergleich keine Abweichung mehr. Die letzten 43 (und die eine je Ziel) kamen daher, dass C# mehrere Agenten zu einem Gegner zusammenführt, der Core aber getrennte Buff-Verläufe hatte. Gefunden wurden sie mit einer vorübergehenden Ausgabe der gezählten Treffer in C# und Rust. `encounter::merged_agents` bildet nach:
+- die neu gruppierten NPCs mit gleicher Instanz-ID (`RegroupSameAgentsAndDetermineTeams`), auch die, die keine Ziele sind, in der Reihenfolge ihres ersten Auftretens,
+- den zweiten Xera mit den zusätzlichen Spawn- und Despawn-Datensätzen,
+- Deimos unter 10 % Leben: der Körper-Gadget wird zu Deimos, von den Armen nur die Schadensdatensätze. Der ältere Weg ohne Angriffsziele ist nicht portiert,
+- die gebundenen Eisbrut-Elementare bei Fraenir, die in C# früher enden als ihr letzter Datensatz.
+
+Die zusammengeführte Sicht benutzen nur die Modifikatoren (Treffer und Buff-Verläufe); die übrigen Berechnungen arbeiten auf den unveränderten Datensätzen. Die zwei Boon-Graphen mit Unterschied (10 ms und 2 ms) sind die bekannten Fälle der Heilungs-Logik. Die Behandlung gleicher Zeitpunkte ist gesichert: Wählt man bei einem Treffer genau auf einer Segmentgrenze stets das frühere oder das spätere Segment, steigen die Abweichungen auf über 2.900.
 
 **Instant-Cast-Finder (Stand 2026-12-01, `rust/ei-core/src/instant_casts.rs` mit `facts.rs`, `kits.rs` und `custom/`):** alle 663 Finder der Tabelle laufen im Core (ein Test, `every_finder_is_ported`, hält das fest).
 
