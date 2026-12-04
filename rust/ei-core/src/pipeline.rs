@@ -428,6 +428,12 @@ pub fn analyze_damage(
         },
     ));
     let mechanic_players = players.clone();
+    // the buffs of a foe that the encounter merges out of several agents
+    let merged = crate::encounter::merged_xera(&kept, &targets);
+    let foe_ctx = crate::buff_events::LogContext {
+        kept: merged.as_ref().unwrap_or(&kept),
+        ..ctx
+    };
     let state_cache: std::cell::RefCell<
         std::collections::HashMap<u64, std::rc::Rc<crate::damage_mods::BuffStates>>,
     > = std::cell::RefCell::default();
@@ -447,7 +453,7 @@ pub fn analyze_damage(
                 let mut boons: Vec<crate::damage_mods::Seg> = Vec::new();
                 let mut conditions: Vec<crate::damage_mods::Seg> = Vec::new();
                 let mut results =
-                    crate::buff_events::simulate_agent(&ctx, address, kind).unwrap_or_default();
+                    crate::buff_events::simulate_agent(&foe_ctx, address, kind).unwrap_or_default();
                 results.sort_by_key(|b| b.first_seq);
                 for b in results {
                     let items: Vec<crate::damage_mods::Seg> = b
@@ -455,7 +461,8 @@ pub fn analyze_damage(
                         .iter()
                         .map(|i| (i.start, i.end, i.active_stacks))
                         .collect();
-                    let graph = crate::damage_mods::build_graph(&items, ctx.log_start, ctx.log_end);
+                    let graph =
+                        crate::damage_mods::build_graph(&items, foe_ctx.log_start, foe_ctx.log_end);
                     match b.buff.classification {
                         ei_data::buffs::Classification::Boon => {
                             crate::damage_mods::merge_presence(&mut boons, &graph);
@@ -526,7 +533,7 @@ pub fn analyze_damage(
         )
         .map_err(|e| AnalysisError::Damage(e.to_string()))?;
         let mods = crate::damage_mods::outgoing(
-            &ctx,
+            &foe_ctx,
             &player,
             &dealt,
             &negated,

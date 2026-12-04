@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use evtc_ingest::AgentTable;
+use evtc_ingest::{AgentTable, CombatRecord};
 
 use crate::generated::state_change as sc;
 use ei_data::skill_ids as skill;
@@ -13,7 +13,7 @@ use ei_data::species_ids as species;
 
 use crate::keep::Kept;
 use crate::players::{AgentKind, agent_kind};
-use crate::rules::{dst_is_agent, src_is_agent};
+use crate::rules::{dst_is_agent, has_time, src_is_agent};
 
 /// `ParserHelper.TimeThresholdConstant`.
 const TIME_THRESHOLD: i64 = 150;
@@ -1877,6 +1877,66 @@ impl PointOfView {
         }
         false
     }
+}
+
+/// The records with the second Xera merged into the first one (`Xera.MergeSecondXeraToFirstXera`):
+/// its records are redirected, and the first Xera spawns and despawns at the bounds of its own
+/// life. `None` for logs without a second Xera.
+#[must_use]
+pub fn merged_xera(kept: &Kept, targets: &[Target]) -> Option<Kept> {
+    if i32::from(kept.trigger_id) != species::target_id::XERA {
+        return None;
+    }
+    let xera = targets
+        .iter()
+        .find(|t| t.species == species::target_id::XERA && t.addresses.len() > 1)?;
+    let &(first, last) = spans(kept).get(&xera.address)?;
+    let instid = kept
+        .events
+        .iter()
+        .find(|e| src_is_agent(e.state_change) && e.src_agent == xera.address && e.src_instid != 0)
+        .map_or(0, |e| e.src_instid);
+    let mut merged = kept.clone();
+    for &other in &xera.addresses[1..] {
+        merged.agent_redirection.insert(other, xera.address);
+    }
+    for (time, state_change) in [(first, sc::SPAWN), (last, sc::DESPAWN)] {
+        let position = merged
+            .events
+            .iter()
+            .position(|e| has_time(e.state_change) && e.time > time)
+            .unwrap_or(merged.events.len());
+        merged.events.insert(
+            position,
+            CombatRecord {
+                time,
+                src_agent: xera.address,
+                dst_agent: 0,
+                value: 0,
+                buff_dmg: 0,
+                overstack_value: 0,
+                skill_id: 0,
+                src_instid: instid,
+                dst_instid: 0,
+                src_master_instid: 0,
+                dst_master_instid: 0,
+                iff: 0,
+                is_buff: 0,
+                result: 0,
+                is_activation: 0,
+                is_buff_remove: 0,
+                is_ninety: 0,
+                is_fifty: 0,
+                is_moving: 0,
+                state_change,
+                is_flanking: 0,
+                is_shields: 0,
+                is_offcycle: 0,
+                pad: 0,
+            },
+        );
+    }
+    Some(merged)
 }
 
 /// Files a regrouped group of agents: a single agent keeps its place, a merged one is new.
