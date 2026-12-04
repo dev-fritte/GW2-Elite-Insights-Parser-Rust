@@ -429,7 +429,7 @@ pub fn analyze_damage(
     ));
     let mechanic_players = players.clone();
     // the buffs of a foe that the encounter merges out of several agents
-    let merged = crate::encounter::merged_xera(&kept, &targets);
+    let merged = crate::encounter::merged_agents(&kept, evtc.agents(), &targets);
     let foe_ctx = crate::buff_events::LogContext {
         kept: merged.as_ref().unwrap_or(&kept),
         ..ctx
