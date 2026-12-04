@@ -169,7 +169,7 @@ pub fn extract(kept: &Kept, maps: Option<&MapList>) -> Metadata {
     Metadata {
         arc_version: format!("EVTC{}", kept.version.build),
         arc_revision: kept.version.revision,
-        trigger_id: kept.trigger_id,
+        trigger_id: logic_trigger_id(kept.trigger_id),
         is_instance_log: kept.trigger_id == TRIGGER_INSTANCE,
         map_id,
         gw2_build: kept.gw2_build,
@@ -178,6 +178,21 @@ pub fn extract(kept: &Kept, maps: Option<&MapList>) -> Metadata {
         fractal_scale,
         log_start_unix: log_start,
         log_end_unix: log_end,
+    }
+}
+
+/// `LogLogic.GetTriggerID`: the Spirit Race logic (detected by the Ethereal Barrier gadget) reports
+/// the Wall of Ghosts as its trigger. The other overrides (Twisted Castle, River of Souls) equal
+/// the species they are detected by.
+fn logic_trigger_id(id: u16) -> u16 {
+    use ei_data::species_ids::target_id::{
+        ETHEREAL_BARRIER_GADGET, ETHEREAL_BARRIER_GADGET_CHINA, WALL_OF_GHOSTS,
+    };
+    let id32 = i32::from(id);
+    if id32 == ETHEREAL_BARRIER_GADGET || id32 == ETHEREAL_BARRIER_GADGET_CHINA {
+        u16::try_from(WALL_OF_GHOSTS).unwrap_or(id)
+    } else {
+        id
     }
 }
 

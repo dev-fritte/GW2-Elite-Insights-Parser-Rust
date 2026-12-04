@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use evtc_ingest::AgentTable;
+use evtc_ingest::{AgentTable, CombatRecord};
 
 use crate::generated::state_change as sc;
 use ei_data::skill_ids as skill;
@@ -13,7 +13,7 @@ use ei_data::species_ids as species;
 
 use crate::keep::Kept;
 use crate::players::{AgentKind, agent_kind};
-use crate::rules::{dst_is_agent, src_is_agent};
+use crate::rules::{dst_is_agent, has_time, src_is_agent};
 
 /// `ParserHelper.TimeThresholdConstant`.
 const TIME_THRESHOLD: i64 = 150;
@@ -1879,6 +1879,297 @@ impl PointOfView {
     }
 }
 
+/// The records with the agents merged that the C# parser makes one agent of: regrouped NPCs
+/// (`RegroupSameAgentsAndDetermineTeams`), targets of several agents and the second Xera
+/// (`Xera.MergeSecondXeraToFirstXera`, where the first Xera also spawns and despawns at the bounds
+/// of its own life). The records of the other agents are redirected to the first one. `None` if
+/// nothing is merged.
+#[must_use]
+pub fn merged_agents(kept: &Kept, table: AgentTable<'_>, targets: &[Target]) -> Option<Kept> {
+    let spans = spans(kept);
+    let regrouping = Regrouping::new(kept);
+    let mut candidates: Vec<Candidate> = Vec::new();
+    for agent in table.iter() {
+        if agent_kind(agent) != AgentKind::Npc {
+            continue;
+        }
+        let Ok(species) = i32::try_from(agent.profession()) else {
+            continue;
+        };
+        let Some(&span) = spans.get(&agent.address()) else {
+            continue;
+        };
+        candidates.push(regrouping.candidate(
+            agent.address(),
+            agent.name().into_owned(),
+            species,
+            span,
+            0,
+        ));
+    }
+    // C# keeps its agents sorted by their first appearance
+    candidates.sort_by_key(|c| c.0.first);
+    let (_, regrouped) = regrouping.regroup(&candidates, 0);
+    let groups: Vec<&Target> = regrouped
+        .iter()
+        .chain(targets.iter().filter(|t| t.addresses.len() > 1))
+        .collect();
+    let deimos = deimos_gadgets(kept, table, targets);
+    let ends = bound_elemental_ends(kept, table);
+    if groups.is_empty() && deimos.is_none() && ends.is_empty() {
+        return None;
+    }
+    let mut merged = kept.clone();
+    for group in groups {
+        let to = *merged
+            .agent_redirection
+            .get(&group.address)
+            .unwrap_or(&group.address);
+        for &other in group.addresses.iter().filter(|&&a| a != group.address) {
+            for target in merged.agent_redirection.values_mut() {
+                if *target == other {
+                    *target = to;
+                }
+            }
+            merged.agent_redirection.insert(other, to);
+        }
+    }
+    if i32::from(kept.trigger_id) == species::target_id::XERA
+        && let Some(xera) = targets
+            .iter()
+            .find(|t| t.species == species::target_id::XERA && t.addresses.len() > 1)
+        && let Some(&(first, last)) = spans.get(&xera.address)
+    {
+        let instid = regrouping.instids.get(&xera.address).copied().unwrap_or(0);
+        for (time, state_change) in [(first, sc::SPAWN), (last, sc::DESPAWN)] {
+            insert_state(&mut merged, time, xera.address, instid, state_change);
+        }
+    }
+    if let Some(deimos) = deimos {
+        deimos.merge(&mut merged);
+    }
+    if !ends.is_empty() {
+        // what happens to an agent after its end belongs to no agent
+        let gone = |a: u64, time: i64| ends.get(&a).is_some_and(|&end| time > end);
+        for e in &mut merged.events {
+            if src_is_agent(e.state_change) && gone(e.src_agent, e.time) {
+                e.src_agent = 0;
+            }
+            if dst_is_agent(e.state_change) && gone(e.dst_agent, e.time) {
+                e.dst_agent = 0;
+            }
+        }
+    }
+    Some(merged)
+}
+
+/// The Bound Icebrood Elementals of Fraenir that end before their last record
+/// (`FraenirOfJormag.EIEvtcParse`): at the health update that kills them, or else when the
+/// elemental that hatches from them appears at their place. Address to last time.
+fn bound_elemental_ends(kept: &Kept, table: AgentTable<'_>) -> HashMap<u64, i64> {
+    use species::target_id as id;
+    let mut ends = HashMap::new();
+    if i32::from(kept.trigger_id) != id::FRAENIR_OF_JORMAG {
+        return ends;
+    }
+    let spans = spans(kept);
+    let mut bound: Vec<u64> = Vec::new();
+    for e in &kept.events {
+        if i64::from(e.skill_id) == skill::BOUND_ICE_ELEMENTAL
+            && matches!(e.state_change, sc::BUFF_APPLY | sc::BUFF_INITIAL)
+            && e.dst_agent != 0
+            && !bound.contains(&e.dst_agent)
+        {
+            bound.push(e.dst_agent);
+        }
+    }
+    let first_position = |address: u64| {
+        kept.events
+            .iter()
+            .find(|e| e.state_change == sc::POSITION && e.src_agent == address)
+            .map(|e| {
+                (
+                    f32::from_bits((e.dst_agent & 0xFFFF_FFFF) as u32),
+                    f32::from_bits((e.dst_agent >> 32) as u32),
+                )
+            })
+    };
+    let Ok(species) = u32::try_from(id::ICEBROOD_ELEMENTAL) else {
+        return ends;
+    };
+    let mut spawned = species_agents(table, &spans, species);
+    for address in bound {
+        let killed = kept.events.iter().find(|e| {
+            e.state_change == sc::HEALTH_UPDATE && e.src_agent == address && e.dst_agent == 0
+        });
+        if let Some(killed) = killed {
+            ends.insert(address, killed.time);
+            continue;
+        }
+        let Some((x, y)) = first_position(address) else {
+            continue;
+        };
+        if let Some(index) = spawned.iter().position(|s| {
+            first_position(s.address)
+                .is_some_and(|(sx, sy)| (x - sx).powi(2) + (y - sy).powi(2) < 1.0)
+        }) {
+            ends.insert(address, spawned.remove(index).first);
+        }
+    }
+    ends
+}
+
+/// The gadgets Deimos fights as below 10% of the health (`Deimos.HandleDeimosAndItsGadgets`),
+/// found by their attack targets. Times are those of the records.
+struct DeimosGadgets {
+    deimos: u64,
+    /// First and last appearance of Deimos himself.
+    span: (i64, i64),
+    /// The body gadget, all of whose records become Deimos'.
+    body: u64,
+    /// The arm gadgets, of which only the damage records become Deimos'.
+    arms: Vec<u64>,
+    /// When the body becomes targetable.
+    start: i64,
+}
+
+fn deimos_gadgets(kept: &Kept, table: AgentTable<'_>, targets: &[Target]) -> Option<DeimosGadgets> {
+    use species::target_id as id;
+    if i32::from(kept.trigger_id) != id::DEIMOS {
+        return None;
+    }
+    let deimos = targets.iter().find(|t| t.species == id::DEIMOS)?.address;
+    let spans = spans(kept);
+    let span = *spans.get(&deimos)?;
+    let is_gadget = |a: u64| {
+        table
+            .iter()
+            .any(|x| x.address() == a && agent_kind(x) == AgentKind::Gadget)
+    };
+    let bonds: Vec<u64> = kept
+        .events
+        .iter()
+        .filter(|e| e.state_change == sc::MAX_HEALTH_UPDATE && e.dst_agent == 239_040)
+        .map(|e| e.src_agent)
+        .collect();
+    let (body, _, start, end) = targetable_intervals(kept, 0)
+        .into_iter()
+        .filter(|&(owner, _, start, _)| start >= span.0 && !bonds.contains(&owner))
+        .min_by_key(|i| i.2)
+        .filter(|&(owner, ..)| is_gadget(owner))?;
+    let mut arms: Vec<u64> = Vec::new();
+    for e in &kept.events {
+        let wave = [
+            skill::DEMONIC_SHOCK_WAVE_RIGHT,
+            skill::DEMONIC_SHOCK_WAVE_CENTER,
+            skill::DEMONIC_SHOCK_WAVE_LEFT,
+        ]
+        .contains(&i64::from(e.skill_id));
+        if wave
+            && e.time >= start
+            && e.time <= end
+            && e.src_agent != 0
+            && e.src_instid != 0
+            && is_damage_record(e)
+            && e.src_agent != body
+            && !arms.contains(&e.src_agent)
+        {
+            arms.push(e.src_agent);
+        }
+    }
+    Some(DeimosGadgets {
+        deimos,
+        span,
+        body,
+        arms,
+        start,
+    })
+}
+
+fn is_damage_record(e: &CombatRecord) -> bool {
+    e.state_change == sc::COMBAT && crate::offense::classify(e).is_some()
+}
+
+impl DeimosGadgets {
+    fn merge(&self, kept: &mut Kept) {
+        let instid = kept
+            .events
+            .iter()
+            .find(|e| {
+                src_is_agent(e.state_change) && e.src_agent == self.deimos && e.src_instid != 0
+            })
+            .map_or(0, |e| e.src_instid);
+        let has = |kept: &Kept, state_change: u8| {
+            kept.events
+                .iter()
+                .any(|e| e.state_change == state_change && e.src_agent == self.deimos)
+        };
+        let (spawned, despawned) = (has(kept, sc::SPAWN), has(kept, sc::DESPAWN));
+        for e in &mut kept.events {
+            if e.time < self.start {
+                continue;
+            }
+            let damage = is_damage_record(e);
+            let moved = |a: u64| a == self.body || (damage && self.arms.contains(&a));
+            // Deimos can't go above 10% of the health during that phase
+            if e.state_change == sc::HEALTH_UPDATE && e.dst_agent > 1001 {
+                continue;
+            }
+            if src_is_agent(e.state_change) && moved(e.src_agent) {
+                e.src_agent = self.deimos;
+            }
+            if dst_is_agent(e.state_change) && moved(e.dst_agent) {
+                e.dst_agent = self.deimos;
+            }
+        }
+        if !spawned {
+            insert_state(kept, self.span.0, self.deimos, instid, sc::SPAWN);
+        }
+        if !despawned {
+            insert_state(kept, self.span.1, self.deimos, instid, sc::DESPAWN);
+        }
+        insert_state(kept, self.start, self.deimos, instid, sc::SPAWN);
+    }
+}
+
+/// Adds a state change record of an agent after the records up to its time.
+fn insert_state(kept: &mut Kept, time: i64, address: u64, instid: u16, state_change: u8) {
+    let position = kept
+        .events
+        .iter()
+        .position(|e| has_time(e.state_change) && e.time > time)
+        .unwrap_or(kept.events.len());
+    kept.events.insert(
+        position,
+        CombatRecord {
+            time,
+            src_agent: address,
+            dst_agent: 0,
+            value: 0,
+            buff_dmg: 0,
+            overstack_value: 0,
+            skill_id: 0,
+            src_instid: instid,
+            dst_instid: 0,
+            src_master_instid: 0,
+            dst_master_instid: 0,
+            iff: 0,
+            is_buff: 0,
+            result: 0,
+            is_activation: 0,
+            is_buff_remove: 0,
+            is_ninety: 0,
+            is_fifty: 0,
+            is_moving: 0,
+            state_change,
+            is_flanking: 0,
+            is_shields: 0,
+            is_offcycle: 0,
+            pad: 0,
+        },
+    );
+}
+
 /// Files a regrouped group of agents: a single agent keeps its place, a merged one is new.
 fn flush(
     group: Option<(usize, Target, usize)>,
@@ -2487,6 +2778,140 @@ fn permanent_embodiments(
     out
 }
 
+/// A candidate of a regrouping: the agent as a target, its instance id, name and master.
+type Candidate = (Target, u16, String, u16);
+
+/// What `RegroupSameAgentsAndDetermineTeams` compares besides species and name.
+struct Regrouping {
+    /// The instance id of every agent: the first one its records carry (`UpdateAgentData`).
+    instids: HashMap<u64, u16>,
+    /// And the master it reports.
+    masters: HashMap<u64, u16>,
+    /// Starts of the squad combat windows: agents of different windows are never regrouped.
+    windows: Vec<i64>,
+    pov: PointOfView,
+}
+
+impl Regrouping {
+    fn new(kept: &Kept) -> Self {
+        let redirect = |a: u64| *kept.agent_redirection.get(&a).unwrap_or(&a);
+        let mut instids: HashMap<u64, u16> = HashMap::new();
+        let mut masters: HashMap<u64, u16> = HashMap::new();
+        for e in &kept.events {
+            if src_is_agent(e.state_change) && e.src_agent != 0 && e.src_master_instid != 0 {
+                masters
+                    .entry(redirect(e.src_agent))
+                    .or_insert(e.src_master_instid);
+            }
+            if src_is_agent(e.state_change) && e.src_agent != 0 && e.src_instid != 0 {
+                instids.entry(redirect(e.src_agent)).or_insert(e.src_instid);
+            }
+            if dst_is_agent(e.state_change) && e.dst_agent != 0 && e.dst_instid != 0 {
+                instids.entry(redirect(e.dst_agent)).or_insert(e.dst_instid);
+            }
+        }
+        let mut windows = vec![i64::MIN];
+        windows.extend(
+            kept.events
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e.state_change,
+                        sc::SQUAD_COMBAT_START | sc::SQUAD_COMBAT_END
+                    )
+                })
+                .map(|e| e.time),
+        );
+        Self {
+            instids,
+            masters,
+            windows,
+            pov: PointOfView::new(kept),
+        }
+    }
+
+    fn candidate(
+        &self,
+        address: u64,
+        name: String,
+        species: i32,
+        (first, last): (i64, i64),
+        offset: i64,
+    ) -> Candidate {
+        (
+            Target {
+                address,
+                addresses: vec![address],
+                species,
+                first: first - offset,
+                last: last - offset,
+            },
+            self.instids.get(&address).copied().unwrap_or(0),
+            name,
+            self.masters.get(&address).copied().unwrap_or(0),
+        )
+    }
+
+    fn window(&self, t: &Target, offset: i64) -> i64 {
+        let half = i64::midpoint(t.first, t.last) + offset;
+        self.windows
+            .iter()
+            .rfind(|&&w| w <= half)
+            .copied()
+            .unwrap_or(i64::MIN)
+    }
+
+    /// Consecutive agents of one instance id, species, name and master in the same combat window
+    /// are one agent. Returns the agents that stay on their own, with their position in the
+    /// candidates, and the regrouped ones.
+    fn regroup(
+        &self,
+        candidates: &[Candidate],
+        offset: i64,
+    ) -> (Vec<(usize, Target)>, Vec<Target>) {
+        let mut singles: Vec<(usize, Target)> = Vec::new();
+        let mut merged: Vec<Target> = Vec::new();
+        let mut order: Vec<u16> = Vec::new();
+        let mut by_instid: HashMap<u16, Vec<usize>> = HashMap::new();
+        for (index, cand) in candidates.iter().enumerate() {
+            let list = by_instid.entry(cand.1).or_default();
+            if list.is_empty() {
+                order.push(cand.1);
+            }
+            list.push(index);
+        }
+        for instid in order {
+            let mut previous: Option<&Candidate> = None;
+            let mut group: Option<(usize, Target, usize)> = None;
+            let mut group_window = i64::MIN;
+            for &index in &by_instid[&instid] {
+                let cand = &candidates[index];
+                let same = previous.is_some_and(|p| {
+                    p.0.species == cand.0.species
+                        && p.2 == cand.2
+                        && p.3 == cand.3
+                        && group_window == self.window(&cand.0, offset)
+                        && (!self.pov.is_active() || self.pov.apart(&p.0, &cand.0, offset))
+                });
+                if let (Some((_, g, count)), true) = (&mut group, same) {
+                    g.first = g.first.min(cand.0.first);
+                    g.last = g.last.max(cand.0.last);
+                    g.addresses.push(cand.0.address);
+                    *count += 1;
+                } else {
+                    flush(group.take(), &mut singles, &mut merged);
+                    group = Some((index, cand.0.clone(), 1));
+                    group_window = self.window(&cand.0, offset);
+                }
+                previous = Some(cand);
+            }
+            flush(group, &mut singles, &mut merged);
+        }
+        singles.sort_by_key(|(index, _)| *index);
+        (singles, merged)
+    }
+}
+
 /// The targets of the encounter: the agents of the species its logic lists, ordered by first
 /// appearance and then by the sort keys of the logic (`LogLogic.ComputeLogTargets`).
 ///
@@ -2499,67 +2924,10 @@ pub fn log_targets(kept: &Kept, table: AgentTable<'_>, offset: i64) -> Vec<Targe
         return Vec::new();
     };
     let spans = spans(kept);
-    // the instance id of every agent: the first one its records carry (`UpdateAgentData`)
-    let mut instids: HashMap<u64, u16> = HashMap::new();
-    // and the master it reports
-    let mut masters: HashMap<u64, u16> = HashMap::new();
-    for e in &kept.events {
-        if src_is_agent(e.state_change) && e.src_agent != 0 && e.src_master_instid != 0 {
-            masters
-                .entry(
-                    *kept
-                        .agent_redirection
-                        .get(&e.src_agent)
-                        .unwrap_or(&e.src_agent),
-                )
-                .or_insert(e.src_master_instid);
-        }
-        if src_is_agent(e.state_change) && e.src_agent != 0 && e.src_instid != 0 {
-            instids
-                .entry(
-                    *kept
-                        .agent_redirection
-                        .get(&e.src_agent)
-                        .unwrap_or(&e.src_agent),
-                )
-                .or_insert(e.src_instid);
-        }
-        if dst_is_agent(e.state_change) && e.dst_agent != 0 && e.dst_instid != 0 {
-            instids
-                .entry(
-                    *kept
-                        .agent_redirection
-                        .get(&e.dst_agent)
-                        .unwrap_or(&e.dst_agent),
-                )
-                .or_insert(e.dst_instid);
-        }
-    }
-    // squad combat windows: agents of different windows are never regrouped
-    let mut windows = vec![i64::MIN];
-    windows.extend(
-        kept.events
-            .iter()
-            .filter(|e| {
-                matches!(
-                    e.state_change,
-                    sc::SQUAD_COMBAT_START | sc::SQUAD_COMBAT_END
-                )
-            })
-            .map(|e| e.time),
-    );
-    let window = |t: &Target| {
-        let half = i64::midpoint(t.first, t.last) + offset;
-        windows
-            .iter()
-            .rfind(|&&w| w <= half)
-            .copied()
-            .unwrap_or(i64::MIN)
-    };
     let permanent = permanent_embodiments(kept, table, &spans);
-    let pov = PointOfView::new(kept);
+    let regrouping = Regrouping::new(kept);
     // agents in the order of the agent table, like C# lists them before it sorts
-    let mut candidates: Vec<(Target, u16, String, u16)> = Vec::new();
+    let mut candidates: Vec<Candidate> = Vec::new();
     for agent in table.iter() {
         let species = match agent_kind(agent) {
             AgentKind::Npc => i64::from(agent.profession()),
@@ -2574,58 +2942,17 @@ pub fn log_targets(kept: &Kept, table: AgentTable<'_>, offset: i64) -> Vec<Targe
             continue;
         };
         if logic.targets.contains(&species) && !ignored_agent(kept, agent.address(), species) {
-            candidates.push((
-                Target {
-                    address: agent.address(),
-                    addresses: vec![agent.address()],
-                    species,
-                    first: first - offset,
-                    last: last - offset,
-                },
-                instids.get(&agent.address()).copied().unwrap_or(0),
+            candidates.push(regrouping.candidate(
+                agent.address(),
                 agent.name().into_owned(),
-                masters.get(&agent.address()).copied().unwrap_or(0),
+                species,
+                (first, last),
+                offset,
             ));
         }
     }
-    // `RegroupSameAgentsAndDetermineTeams`: consecutive agents of one instance id, species and
-    // name in the same combat window are one agent
-    // (position in the agent table, target); regrouped agents are new and come last
-    let mut singles: Vec<(usize, Target)> = Vec::new();
-    let mut merged: Vec<Target> = Vec::new();
-    let mut order: Vec<u16> = Vec::new();
-    for (_, instid, _, _) in &candidates {
-        if !order.contains(instid) {
-            order.push(*instid);
-        }
-    }
-    for instid in order {
-        let mut previous: Option<&(Target, u16, String, u16)> = None;
-        let mut group: Option<(usize, Target, usize)> = None;
-        let mut group_window = i64::MIN;
-        for (index, cand) in candidates.iter().enumerate().filter(|(_, c)| c.1 == instid) {
-            let same = previous.is_some_and(|p| {
-                p.0.species == cand.0.species
-                    && p.2 == cand.2
-                    && p.3 == cand.3
-                    && group_window == window(&cand.0)
-                    && (!pov.is_active() || pov.apart(&p.0, &cand.0, offset))
-            });
-            if let (Some((_, g, count)), true) = (&mut group, same) {
-                g.first = g.first.min(cand.0.first);
-                g.last = g.last.max(cand.0.last);
-                g.addresses.push(cand.0.address);
-                *count += 1;
-            } else {
-                flush(group.take(), &mut singles, &mut merged);
-                group = Some((index, cand.0.clone(), 1));
-                group_window = window(&cand.0);
-            }
-            previous = Some(cand);
-        }
-        flush(group, &mut singles, &mut merged);
-    }
-    singles.sort_by_key(|(index, _)| *index);
+    // regrouped agents are new and come last
+    let (singles, merged) = regrouping.regroup(&candidates, offset);
     let mut targets: Vec<Target> = singles.into_iter().map(|(_, t)| t).collect();
     targets.extend(merged);
     targets.retain(|t| t.last > 0);

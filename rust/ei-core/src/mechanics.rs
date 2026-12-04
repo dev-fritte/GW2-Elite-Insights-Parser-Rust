@@ -385,8 +385,17 @@ fn merge_lute_waves(groups: &mut Vec<Sequence>, casts: &[i64]) {
 
 /// The players that took part in the fight (`ParsedEvtcLog`: hit or were hit by something not
 /// friendly, or gave a buff to someone else); the others are left out of the player list.
-fn active_players(kept: &Kept, players: &[Player], spans: &HashMap<u64, (i64, i64)>) -> Vec<bool> {
-    let redirect = |a: u64| *kept.agent_redirection.get(&a).unwrap_or(&a);
+/// `aliases` maps the other agents of a player (the same account) to its address.
+pub(crate) fn active_players(
+    kept: &Kept,
+    players: &[Player],
+    spans: &HashMap<u64, (i64, i64)>,
+    aliases: &HashMap<u64, u64>,
+) -> Vec<bool> {
+    let redirect = |a: u64| {
+        let a = *kept.agent_redirection.get(&a).unwrap_or(&a);
+        *aliases.get(&a).unwrap_or(&a)
+    };
     let present: Vec<bool> = players
         .iter()
         .map(|p| spans.get(&p.address).is_none_or(|s| s.1 > 0))
@@ -400,11 +409,13 @@ fn active_players(kept: &Kept, players: &[Player], spans: &HashMap<u64, (i64, i6
         let participates = match e.state_change {
             sc::COMBAT => {
                 e.iff != 0
-                    && if e.is_buff == 0 {
-                        crate::damage::is_direct_hit(e.result)
-                    } else {
-                        crate::damage::is_buff_hit(e.result)
-                    }
+                    // interrupts, killing blows and downs are damage events without damage
+                    && (matches!(e.result, 5 | 8 | 9)
+                        || if e.is_buff == 0 {
+                            crate::damage::is_direct_hit(e.result)
+                        } else {
+                            crate::damage::is_buff_hit(e.result)
+                        })
             }
             _ => false,
         };
@@ -434,7 +445,7 @@ fn missed_buffs(kept: &Kept, players: &[Player], offset: i64, duration: i64) -> 
     let spans = crate::encounter::spans(kept);
     let span_of = |i: usize| spans.get(&players[i].address).copied().unwrap_or((0, 0));
     let owner = owners(kept, players);
-    let active = active_players(kept, players, &spans);
+    let active = active_players(kept, players, &spans, &HashMap::new());
     let index_of = |address: u64| {
         players
             .iter()
@@ -589,7 +600,7 @@ pub fn encounter_mechanics(
     }
     let redirect = |a: u64| *kept.agent_redirection.get(&a).unwrap_or(&a);
     let spans = crate::encounter::spans(kept);
-    let active = active_players(kept, players, &spans);
+    let active = active_players(kept, players, &spans, &HashMap::new());
     let index_of = |address: u64| {
         players
             .iter()
@@ -808,12 +819,21 @@ pub(crate) struct Effect {
 pub(crate) fn effect_records(kept: &Kept) -> Vec<Effect> {
     effect_records_tracked(kept)
         .into_iter()
-        .map(|(effect, _)| effect)
+        .map(|tracked| tracked.effect)
         .collect()
 }
 
-/// The effects with the tracking id of the record that created them.
-fn effect_records_tracked(kept: &Kept) -> Vec<(Effect, u32)> {
+/// An effect with what an end record finds it by.
+struct Tracked {
+    effect: Effect,
+    /// The family of the record and its tracking id, 0 if it has none.
+    key: (u8, u32),
+    /// Position of the record that created the effect.
+    record: usize,
+}
+
+/// The effects with the keys end records find them by.
+fn effect_records_tracked(kept: &Kept) -> Vec<Tracked> {
     let guids: HashMap<u32, [u8; 16]> = kept
         .events
         .iter()
@@ -824,7 +844,8 @@ fn effect_records_tracked(kept: &Kept) -> Vec<(Effect, u32)> {
     let redirect = |a: u64| *kept.agent_redirection.get(&a).unwrap_or(&a);
     kept.events
         .iter()
-        .filter_map(|e| {
+        .enumerate()
+        .filter_map(|(record, e)| {
             let around = (e.dst_agent != 0).then(|| redirect(e.dst_agent));
             let (platform, dst) = match e.state_change {
                 sc::EFFECT_45 => (false, around),
@@ -852,8 +873,8 @@ fn effect_records_tracked(kept: &Kept) -> Vec<(Effect, u32)> {
                 }
                 _ => None,
             };
-            Some((
-                Effect {
+            Some(Tracked {
+                effect: Effect {
                     time: e.time,
                     src: redirect(e.src_agent),
                     dst,
@@ -861,8 +882,9 @@ fn effect_records_tracked(kept: &Kept) -> Vec<(Effect, u32)> {
                     position,
                     end: None,
                 },
-                effect_tracking_id(e),
-            ))
+                key: effect_tracking_key(e),
+                record,
+            })
         })
         .collect()
 }
@@ -882,29 +904,45 @@ fn effect_tracking_id(e: &evtc_ingest::CombatRecord) -> u32 {
     }
 }
 
+/// The family of an effect record (the effects of state change 51, the ground effects and the
+/// effects around agents have their own tracking ids) and its tracking id.
+fn effect_tracking_key(e: &evtc_ingest::CombatRecord) -> (u8, u32) {
+    let family = match e.state_change {
+        sc::EFFECT_GROUND_CREATE | sc::EFFECT_GROUND_REMOVE => sc::EFFECT_GROUND_CREATE,
+        sc::EFFECT_AGENT_CREATE | sc::EFFECT_AGENT_REMOVE => sc::EFFECT_AGENT_CREATE,
+        other => other,
+    };
+    (family, effect_tracking_id(e))
+}
+
 /// `effect_records` with the end times from the end records (`EffectEvent.SetDynamicEndTime`): an
-/// end record ends the last effect of its tracking id that started before it, if that has no end.
+/// end record ends the last effect of its tracking id that comes before it in the log, if that has
+/// no end. Tracking ids are reused, also within the same millisecond.
 pub(crate) fn effect_records_with_ends(kept: &Kept) -> Vec<Effect> {
     let tracked = effect_records_tracked(kept);
-    let mut by_tracking: HashMap<u32, Vec<usize>> = HashMap::new();
-    for (i, (_, tracking)) in tracked.iter().enumerate() {
-        if *tracking != 0 {
-            by_tracking.entry(*tracking).or_default().push(i);
+    let mut by_key: HashMap<(u8, u32), Vec<usize>> = HashMap::new();
+    for (i, t) in tracked.iter().enumerate() {
+        if t.key.1 != 0 {
+            by_key.entry(t.key).or_default().push(i);
         }
     }
-    let mut effects: Vec<Effect> = tracked.into_iter().map(|(effect, _)| effect).collect();
-    for e in &kept.events {
+    let records: Vec<usize> = tracked.iter().map(|t| t.record).collect();
+    let mut effects: Vec<Effect> = tracked.into_iter().map(|t| t.effect).collect();
+    for (record, e) in kept.events.iter().enumerate() {
         let is_end = match e.state_change {
             sc::EFFECT_51 => e.skill_id == 0,
             sc::EFFECT_GROUND_REMOVE | sc::EFFECT_AGENT_REMOVE => true,
             _ => false,
         };
-        let tracking = effect_tracking_id(e);
-        if !is_end || tracking == 0 {
+        let key = effect_tracking_key(e);
+        if !is_end || key.1 == 0 {
             continue;
         }
-        if let Some(list) = by_tracking.get(&tracking)
-            && let Some(&i) = list.iter().rev().find(|&&i| effects[i].time <= e.time)
+        if let Some(list) = by_key.get(&key)
+            && let Some(&i) = list
+                .iter()
+                .rev()
+                .find(|&&i| records[i] < record && effects[i].time <= e.time)
             && effects[i].end.is_none()
         {
             effects[i].end = Some(e.time);

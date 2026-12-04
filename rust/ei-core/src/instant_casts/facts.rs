@@ -12,6 +12,8 @@ use crate::players::Player;
 
 /// `ServerDelayConstant`.
 pub(super) const SERVER_DELAY: i64 = 10;
+/// `is_buffremove` of a manual remove (`BuffRemove.Manual`).
+const BUFF_REMOVE_MANUAL: u8 = 3;
 
 /// An effect: time, creator, agent it is around, position and the time it ends (if an end record
 /// says so).
@@ -229,7 +231,12 @@ impl<'a> Facts<'a> {
                     });
                 }
                 // a remove has the agent that loses the buff as its source
-                sc::BUFF_REMOVE_ALL | sc::BUFF_REMOVE_SINGLE if e.src_agent != 0 => {
+                // manual removes (`BuffRemove.Manual`) are their own event in C#
+                sc::BUFF_REMOVE_ALL | sc::BUFF_REMOVE_SINGLE
+                    if e.src_agent != 0
+                        && !(e.state_change == sc::BUFF_REMOVE_SINGLE
+                            && e.is_buff_remove == BUFF_REMOVE_MANUAL) =>
+                {
                     let rec = BuffRec {
                         time,
                         by: dst,
@@ -247,14 +254,16 @@ impl<'a> Facts<'a> {
                         facts.losses.entry(id).or_default().push(rec);
                     }
                 }
-                sc::COMBAT if e.src_agent != 0 && e.iff != 0 => {
+                sc::COMBAT if e.src_agent != 0 => {
                     if e.result == 10 {
                         facts
                             .breakbar_hits
                             .entry(id)
                             .or_default()
                             .push(HitRec { time, from: src });
-                    } else if classify(e).is_some_and(|ev| !ev.no_damage) {
+                    } else if classify(e).is_some() {
+                        // interrupts, killing blows and downs are damage events without damage
+                        // in C#, so the damage finders see them too
                         facts
                             .hits
                             .entry(id)
@@ -586,6 +595,18 @@ fn animated_casts(ctx: &LogContext<'_>, players: &[Player]) -> HashMap<i64, Vec<
                         caster: agent,
                     };
                     casts.push((skill, cast, true));
+                } else {
+                    // an end without a start counts only if the animation began before the log
+                    let duration = i64::from(r.value);
+                    if r.time - duration < 0 {
+                        let time = r.time - duration - offset;
+                        let cast = CastRec {
+                            time,
+                            end: time + duration,
+                            caster: agent,
+                        };
+                        casts.push((skill, cast, true));
+                    }
                 }
             }
             if let Some(s) = start {
