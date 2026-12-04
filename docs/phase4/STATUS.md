@@ -7,7 +7,7 @@ Stand 2026-11-30, Branch `phase1-ingest`. Crates: `rust/ei-data`, `rust/ei-api`.
 | 4.1 | IDs/GUIDs nach Rust-Konstanten | **erledigt**: `tools/gen/Gen-Ids.ps1` |
 | 4.2 | Buffs | **erledigt**: C#-Dump per Reflection, `tools/gen/Gen-Buffs.ps1` |
 | 4.3 | Mechaniken | **erledigt in Phase 7**: `docs/phase7/mechanics.tsv` mit `tools/gen/Gen-Mechanics.ps1`, die Bedingungen sind als Rust-Code portiert (`docs/phase7/MECHANICS.md`) |
-| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | Tabellen erledigt (`tools/gen/Gen-Rules.ps1`); Auswertung der Modifikatoren für Buffs auf Spieler und Gegner portiert (99,2 % identisch), alle 663 Instant-Cast-Finder (99,9 % der Vergleiche identisch), die Delegaten nicht, siehe unten |
+| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | Tabellen erledigt (`tools/gen/Gen-Rules.ps1`); Auswertung der Modifikatoren für Buffs auf Spieler und Gegner portiert (99,2 % identisch), alle 663 Instant-Cast-Finder (99,98 % der Vergleiche identisch), die Delegaten nicht, siehe unten |
 | 4.5 | API-Daten als `rkyv` | **erledigt und gemessen**: Crate `ei-api`, siehe unten |
 | 4.6 | CI-Drift-Pruefung | **Job geschrieben, auf GitHub noch nie gelaufen**: `.github/workflows/data-drift.yml` |
 
@@ -91,14 +91,17 @@ Messung (`ei-parity ... --damage`): Die Zauber der Länge 0 in `rotation` des C#
 | alle Arten, Kits, Erweiterung, Inline-Prüfer, Weaver | 663 | 6.295 | 40 |
 | GUID-Tabelle nur mit Effekt-Inhalt | 663 | 6.295 | 12 |
 | Animationsende ohne Start, manuelle Buff-Entfernungen | 663 | 6.292 | 7 |
+| Schadensereignisse ohne Schaden und auf Verbündete, Effekt-Enden | 663 | 6.291 | 1 |
 
 Die fehlenden Effekte (28 der 40 Abweichungen) hatten eine einfache Ursache: `ID_TO_GUID`-Datensätze tragen im Feld `overstack_value` die Art des Inhalts (`ContentLocal`: Effekt, Marker, Skill, ...), und Ids von Skills und Markern überschrieben die der Effekte. C# legt nur Effekt-Datensätze in die Tabelle.
 
 Zwei weitere Ursachen waren: C# behält ein Animationsende ohne Start, wenn die Animation vor dem ersten Datensatz begann (sonst meldete der Core den verstärkten Skill von Band Together als Instant Cast), und manuelle Buff-Entfernungen (`BuffRemove.Manual`) sind in C# kein `BuffRemoveSingle` (sie verdeckten Casts von Relic of the Claw).
 
-Die 7 verbleibenden Abweichungen (99,9 % identisch):
-- **Zweite Explosion** der Minen (6162, -37): ein Cast fehlt oder ist zu viel, Effekt-Endzeiten der Minen.
-- **Zeit und Abklingzeit:** Ereignisse im selben Moment (Skills 9292, 6154), 2 ms Unterschied beim Spawn der Reaper-Leichen (30772).
+Die letzten Ursachen:
+- Die Schadens-Finder sehen in C# auch Unterbrechungen, Todesstöße und Niederschläge (Schadensereignisse ohne Schaden) und Treffer, die als freundlich markiert sind (Skills 6154 und 9292).
+- Effekt-Tracking-IDs werden im selben Millisekundenschritt wiederverwendet. Ein Endereignis gilt nur für Effekte, die im Log davor stehen, und die Effekte aus State Change 51, die Boden-Effekte und die Effekte an Agenten haben getrennte IDs (zweite Explosion der Minen, 6162 und -37).
+
+Die eine verbleibende Abweichung: Rise (30772) liegt bei einem Reaper 2 ms anders. Fünf Diener erscheinen bei 77558 und 77560 ms, C# nimmt den Zeitpunkt 77560, der Core 77558. Alle fünf haben denselben Meister; die Reihenfolge in C# (`SortByFirstAware`) ist nicht nachgestellt.
 - Die Barriere-Finder der Erweiterung kommen im Korpus nicht zum Einsatz (keine Barriere-Datensätze); ihre Logik ist nach dem C#-Code geschrieben und nicht geprüft.
 
 Nicht geprüft werden kann, was der Korpus nicht enthält: Skills, die in keinem Log vorkommen, und die Finder der Erweiterung für Barriere.
