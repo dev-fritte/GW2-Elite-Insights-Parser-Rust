@@ -1915,7 +1915,8 @@ pub fn merged_agents(kept: &Kept, table: AgentTable<'_>, targets: &[Target]) -> 
         .chain(targets.iter().filter(|t| t.addresses.len() > 1))
         .collect();
     let deimos = deimos_gadgets(kept, table, targets);
-    if groups.is_empty() && deimos.is_none() {
+    let ends = bound_elemental_ends(kept, table);
+    if groups.is_empty() && deimos.is_none() && ends.is_empty() {
         return None;
     }
     let mut merged = kept.clone();
@@ -1947,7 +1948,75 @@ pub fn merged_agents(kept: &Kept, table: AgentTable<'_>, targets: &[Target]) -> 
     if let Some(deimos) = deimos {
         deimos.merge(&mut merged);
     }
+    if !ends.is_empty() {
+        // what happens to an agent after its end belongs to no agent
+        let gone = |a: u64, time: i64| ends.get(&a).is_some_and(|&end| time > end);
+        for e in &mut merged.events {
+            if src_is_agent(e.state_change) && gone(e.src_agent, e.time) {
+                e.src_agent = 0;
+            }
+            if dst_is_agent(e.state_change) && gone(e.dst_agent, e.time) {
+                e.dst_agent = 0;
+            }
+        }
+    }
     Some(merged)
+}
+
+/// The Bound Icebrood Elementals of Fraenir that end before their last record
+/// (`FraenirOfJormag.EIEvtcParse`): at the health update that kills them, or else when the
+/// elemental that hatches from them appears at their place. Address to last time.
+fn bound_elemental_ends(kept: &Kept, table: AgentTable<'_>) -> HashMap<u64, i64> {
+    use species::target_id as id;
+    let mut ends = HashMap::new();
+    if i32::from(kept.trigger_id) != id::FRAENIR_OF_JORMAG {
+        return ends;
+    }
+    let spans = spans(kept);
+    let mut bound: Vec<u64> = Vec::new();
+    for e in &kept.events {
+        if i64::from(e.skill_id) == skill::BOUND_ICE_ELEMENTAL
+            && matches!(e.state_change, sc::BUFF_APPLY | sc::BUFF_INITIAL)
+            && e.dst_agent != 0
+            && !bound.contains(&e.dst_agent)
+        {
+            bound.push(e.dst_agent);
+        }
+    }
+    let first_position = |address: u64| {
+        kept.events
+            .iter()
+            .find(|e| e.state_change == sc::POSITION && e.src_agent == address)
+            .map(|e| {
+                (
+                    f32::from_bits((e.dst_agent & 0xFFFF_FFFF) as u32),
+                    f32::from_bits((e.dst_agent >> 32) as u32),
+                )
+            })
+    };
+    let Ok(species) = u32::try_from(id::ICEBROOD_ELEMENTAL) else {
+        return ends;
+    };
+    let mut spawned = species_agents(table, &spans, species);
+    for address in bound {
+        let killed = kept.events.iter().find(|e| {
+            e.state_change == sc::HEALTH_UPDATE && e.src_agent == address && e.dst_agent == 0
+        });
+        if let Some(killed) = killed {
+            ends.insert(address, killed.time);
+            continue;
+        }
+        let Some((x, y)) = first_position(address) else {
+            continue;
+        };
+        if let Some(index) = spawned.iter().position(|s| {
+            first_position(s.address)
+                .is_some_and(|(sx, sy)| (x - sx).powi(2) + (y - sy).powi(2) < 1.0)
+        }) {
+            ends.insert(address, spawned.remove(index).first);
+        }
+    }
+    ends
 }
 
 /// The gadgets Deimos fights as below 10% of the health (`Deimos.HandleDeimosAndItsGadgets`),
