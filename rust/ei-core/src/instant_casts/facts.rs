@@ -254,7 +254,7 @@ impl<'a> Facts<'a> {
                         facts.losses.entry(id).or_default().push(rec);
                     }
                 }
-                sc::COMBAT if e.src_agent != 0 && e.iff != 0 => {
+                sc::COMBAT if e.src_agent != 0 => {
                     if e.result == 10 {
                         facts
                             .breakbar_hits
