@@ -1914,7 +1914,8 @@ pub fn merged_agents(kept: &Kept, table: AgentTable<'_>, targets: &[Target]) -> 
         .iter()
         .chain(targets.iter().filter(|t| t.addresses.len() > 1))
         .collect();
-    if groups.is_empty() {
+    let deimos = deimos_gadgets(kept, table, targets);
+    if groups.is_empty() && deimos.is_none() {
         return None;
     }
     let mut merged = kept.clone();
@@ -1943,7 +1944,123 @@ pub fn merged_agents(kept: &Kept, table: AgentTable<'_>, targets: &[Target]) -> 
             insert_state(&mut merged, time, xera.address, instid, state_change);
         }
     }
+    if let Some(deimos) = deimos {
+        deimos.merge(&mut merged);
+    }
     Some(merged)
+}
+
+/// The gadgets Deimos fights as below 10% of the health (`Deimos.HandleDeimosAndItsGadgets`),
+/// found by their attack targets. Times are those of the records.
+struct DeimosGadgets {
+    deimos: u64,
+    /// First and last appearance of Deimos himself.
+    span: (i64, i64),
+    /// The body gadget, all of whose records become Deimos'.
+    body: u64,
+    /// The arm gadgets, of which only the damage records become Deimos'.
+    arms: Vec<u64>,
+    /// When the body becomes targetable.
+    start: i64,
+}
+
+fn deimos_gadgets(kept: &Kept, table: AgentTable<'_>, targets: &[Target]) -> Option<DeimosGadgets> {
+    use species::target_id as id;
+    if i32::from(kept.trigger_id) != id::DEIMOS {
+        return None;
+    }
+    let deimos = targets.iter().find(|t| t.species == id::DEIMOS)?.address;
+    let spans = spans(kept);
+    let span = *spans.get(&deimos)?;
+    let is_gadget = |a: u64| {
+        table
+            .iter()
+            .any(|x| x.address() == a && agent_kind(x) == AgentKind::Gadget)
+    };
+    let bonds: Vec<u64> = kept
+        .events
+        .iter()
+        .filter(|e| e.state_change == sc::MAX_HEALTH_UPDATE && e.dst_agent == 239_040)
+        .map(|e| e.src_agent)
+        .collect();
+    let (body, _, start, end) = targetable_intervals(kept, 0)
+        .into_iter()
+        .filter(|&(owner, _, start, _)| start >= span.0 && !bonds.contains(&owner))
+        .min_by_key(|i| i.2)
+        .filter(|&(owner, ..)| is_gadget(owner))?;
+    let mut arms: Vec<u64> = Vec::new();
+    for e in &kept.events {
+        let wave = [
+            skill::DEMONIC_SHOCK_WAVE_RIGHT,
+            skill::DEMONIC_SHOCK_WAVE_CENTER,
+            skill::DEMONIC_SHOCK_WAVE_LEFT,
+        ]
+        .contains(&i64::from(e.skill_id));
+        if wave
+            && e.time >= start
+            && e.time <= end
+            && e.src_agent != 0
+            && e.src_instid != 0
+            && is_damage_record(e)
+            && e.src_agent != body
+            && !arms.contains(&e.src_agent)
+        {
+            arms.push(e.src_agent);
+        }
+    }
+    Some(DeimosGadgets {
+        deimos,
+        span,
+        body,
+        arms,
+        start,
+    })
+}
+
+fn is_damage_record(e: &CombatRecord) -> bool {
+    e.state_change == sc::COMBAT && crate::offense::classify(e).is_some()
+}
+
+impl DeimosGadgets {
+    fn merge(&self, kept: &mut Kept) {
+        let instid = kept
+            .events
+            .iter()
+            .find(|e| {
+                src_is_agent(e.state_change) && e.src_agent == self.deimos && e.src_instid != 0
+            })
+            .map_or(0, |e| e.src_instid);
+        let has = |kept: &Kept, state_change: u8| {
+            kept.events
+                .iter()
+                .any(|e| e.state_change == state_change && e.src_agent == self.deimos)
+        };
+        let (spawned, despawned) = (has(kept, sc::SPAWN), has(kept, sc::DESPAWN));
+        for e in &mut kept.events {
+            if e.time < self.start {
+                continue;
+            }
+            let damage = is_damage_record(e);
+            let moved = |a: u64| a == self.body || (damage && self.arms.contains(&a));
+            // Deimos can't go above 10% of the health during that phase
+            if e.state_change == sc::HEALTH_UPDATE && e.dst_agent > 1001 {
+                continue;
+            }
+            if src_is_agent(e.state_change) && moved(e.src_agent) {
+                e.src_agent = self.deimos;
+            }
+            if dst_is_agent(e.state_change) && moved(e.dst_agent) {
+                e.dst_agent = self.deimos;
+            }
+        }
+        if !spawned {
+            insert_state(kept, self.span.0, self.deimos, instid, sc::SPAWN);
+        }
+        if !despawned {
+            insert_state(kept, self.span.1, self.deimos, instid, sc::DESPAWN);
+        }
+        insert_state(kept, self.start, self.deimos, instid, sc::SPAWN);
+    }
 }
 
 /// Adds a state change record of an agent after the records up to its time.

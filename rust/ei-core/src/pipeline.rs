@@ -532,10 +532,12 @@ pub fn analyze_damage(
             timing.duration,
         )
         .map_err(|e| AnalysisError::Damage(e.to_string()))?;
+        // the hits as the merged agents see them, those on merged foes included
+        let foe_dealt = crate::offense::dealt_events(foe_ctx.kept, player.address);
         let mods = crate::damage_mods::outgoing(
             &foe_ctx,
             &player,
-            &dealt,
+            &foe_dealt,
             &negated,
             &target_sets,
             &buff_states,
