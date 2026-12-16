@@ -48,8 +48,7 @@ impl StackLogic {
             Self::Healing { no_sort } => {
                 stacks.push(item);
                 if !no_sort {
-                    // descending healing score; stable, see the crate documentation
-                    stacks.sort_by_key(|s| std::cmp::Reverse(s.seed_healing));
+                    sort_by_healing(stacks);
                 }
             }
             Self::Override => {
@@ -108,7 +107,7 @@ impl StackLogic {
                 let index = index.unwrap_or(stacks.len() - 1);
                 replace(stacks, index, to_add, wastes);
                 if !no_sort {
-                    stacks.sort_by_key(|s| std::cmp::Reverse(s.seed_healing));
+                    sort_by_healing(stacks);
                 }
                 Ok(true)
             }
@@ -203,5 +202,45 @@ fn binary_search(stacks: &[Stack], total: i64, min: isize, max: isize) -> usize 
         std::cmp::Ordering::Equal => index(mid + 1),
         std::cmp::Ordering::Less => binary_search(stacks, total, min, mid - 1),
         std::cmp::Ordering::Greater => binary_search(stacks, total, mid + 1, max),
+    }
+}
+
+/// Sorts by descending healing score like the C# `List.Sort`, including what it does to ties: .NET
+/// sorts three elements with three fixed compare-and-swap steps, which can reverse equal
+/// neighbours, and two or four to sixteen elements stably. Regeneration never has more stacks.
+fn sort_by_healing(stacks: &mut [Stack]) {
+    if stacks.len() == 3 {
+        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+            if stacks[i].seed_healing < stacks[j].seed_healing {
+                stacks.swap(i, j);
+            }
+        }
+    } else {
+        stacks.sort_by_key(|s| std::cmp::Reverse(s.seed_healing));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn three_stacks_are_sorted_like_dotnet_does() {
+        let stack = |uid, seed_healing| Stack {
+            uid,
+            start: 0,
+            duration: 1000,
+            src: 1,
+            seed_src: 1,
+            is_extension: false,
+            stack_id: 0,
+            extensions: Vec::new(),
+            seed_healing,
+        };
+        let mut stacks = vec![stack(1, 0), stack(2, 0), stack(3, 10)];
+        sort_by_healing(&mut stacks);
+        // the two equal stacks come out in reverse order
+        let order: Vec<u64> = stacks.iter().map(|s| s.uid).collect();
+        assert_eq!(order, [3, 2, 1]);
     }
 }
