@@ -474,26 +474,18 @@ fn records_of(def: &InstantCastDef, facts: &Facts<'_>) -> Vec<(usize, Source)> {
                 }
                 _ => Vec::new(),
             };
-            // the minions in the order of their first appearance, then their spawns
-            let mut first: HashMap<u64, i64> = HashMap::new();
-            for &(agent, time) in &facts.spawns {
-                if facts.masters.contains_key(&agent)
-                    && facts
-                        .species
-                        .get(&agent)
-                        .is_some_and(|s| wanted.contains(s))
-                {
-                    first
-                        .entry(agent)
-                        .and_modify(|t| *t = (*t).min(time))
-                        .or_insert(time);
-                }
-            }
-            let mut records: Vec<(i64, i64, u64)> = facts
+            // the minions in the order of the C# agent list, then their spawns
+            let mut records: Vec<((i64, usize), i64, u64)> = facts
                 .spawns
                 .iter()
-                .filter(|(agent, _)| first.contains_key(agent))
-                .map(|&(agent, time)| (first[&agent], time, agent))
+                .filter(|(agent, _)| {
+                    facts.masters.contains_key(agent)
+                        && facts.species.get(agent).is_some_and(|s| wanted.contains(s))
+                })
+                .map(|&(agent, time)| {
+                    let order = facts.agent_order.get(&agent).copied();
+                    (order.unwrap_or((time, usize::MAX)), time, agent)
+                })
                 .collect();
             records.sort_by_key(|r| (r.0, r.2, r.1));
             records
