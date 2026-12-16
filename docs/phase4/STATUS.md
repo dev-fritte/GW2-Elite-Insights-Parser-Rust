@@ -7,7 +7,7 @@ Stand 2026-11-30, Branch `phase1-ingest`. Crates: `rust/ei-data`, `rust/ei-api`.
 | 4.1 | IDs/GUIDs nach Rust-Konstanten | **erledigt**: `tools/gen/Gen-Ids.ps1` |
 | 4.2 | Buffs | **erledigt**: C#-Dump per Reflection, `tools/gen/Gen-Buffs.ps1` |
 | 4.3 | Mechaniken | **erledigt in Phase 7**: `docs/phase7/mechanics.tsv` mit `tools/gen/Gen-Mechanics.ps1`, die Bedingungen sind als Rust-Code portiert (`docs/phase7/MECHANICS.md`) |
-| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | Tabellen erledigt (`tools/gen/Gen-Rules.ps1`); Auswertung der Modifikatoren für Buffs auf Spieler und Gegner portiert (im Vergleich ohne Abweichung), alle 663 Instant-Cast-Finder (99,98 % der Vergleiche identisch), die Delegaten nicht, siehe unten |
+| 4.4 | Schadensmodifikatoren, Instant-Cast-Finder | Tabellen erledigt (`tools/gen/Gen-Rules.ps1`); Auswertung der Modifikatoren für Buffs auf Spieler und Gegner portiert (im Vergleich ohne Abweichung), alle 663 Instant-Cast-Finder (im Vergleich ohne Abweichung), die Delegaten nicht, siehe unten |
 | 4.5 | API-Daten als `rkyv` | **erledigt und gemessen**: Crate `ei-api`, siehe unten |
 | 4.6 | CI-Drift-Pruefung | **Job geschrieben, auf GitHub noch nie gelaufen**: `.github/workflows/data-drift.yml` |
 
@@ -60,7 +60,7 @@ Messung (`ei-parity ... --damage`, 103 Logs, Vergleich mit `damageModifiers` und
 | --- | ---: | ---: |
 | Spieler, alle Gegner | 5.736 | 0 |
 | Spieler je Ziel | 16.343 | 0 |
-| Boon-Graph der Spieler (`boonsStates`) | 950 | 2 |
+| Boon-Graph der Spieler (`boonsStates`) | 950 | 0 |
 | Zustands-Graph der Spieler (`conditionsStates`) | 950 | 0 |
 
 Der erste Stand hatte 214 und 196 Abweichungen. Gefunden wurden drei Ursachen im Aufbau der Graphen, die an Treffern auf Segmentgrenzen und an der Binärsuche hängen:
@@ -76,7 +76,7 @@ Seit dem 2026-12-04 zeigen die Modifikatoren im Vergleich keine Abweichung mehr.
 - Deimos unter 10 % Leben: der Körper-Gadget wird zu Deimos, von den Armen nur die Schadensdatensätze. Der ältere Weg ohne Angriffsziele ist nicht portiert,
 - die gebundenen Eisbrut-Elementare bei Fraenir, die in C# früher enden als ihr letzter Datensatz.
 
-Die zusammengeführte Sicht benutzen nur die Modifikatoren (Treffer und Buff-Verläufe); die übrigen Berechnungen arbeiten auf den unveränderten Datensätzen. Die zwei Boon-Graphen mit Unterschied (10 ms und 2 ms) sind die bekannten Fälle der Heilungs-Logik. Die Behandlung gleicher Zeitpunkte ist gesichert: Wählt man bei einem Treffer genau auf einer Segmentgrenze stets das frühere oder das spätere Segment, steigen die Abweichungen auf über 2.900.
+Die zusammengeführte Sicht benutzen nur die Modifikatoren (Treffer und Buff-Verläufe); die übrigen Berechnungen arbeiten auf den unveränderten Datensätzen. Die letzten zwei Boon-Graphen (10 ms und 2 ms, beide Regeneration) stimmen seit dem 2026-12-16: C# sortiert Regenerations-Stapel nach der Heilkraft des ursprünglichen Gebers aus der Agententabelle, und `List.Sort` dreht bei genau drei Stapeln gleiche Werte um. Die Behandlung gleicher Zeitpunkte ist gesichert: Wählt man bei einem Treffer genau auf einer Segmentgrenze stets das frühere oder das spätere Segment, steigen die Abweichungen auf über 2.900.
 
 **Instant-Cast-Finder (Stand 2026-12-01, `rust/ei-core/src/instant_casts.rs` mit `facts.rs`, `kits.rs` und `custom/`):** alle 663 Finder der Tabelle laufen im Core (ein Test, `every_finder_is_ported`, hält das fest).
 
@@ -98,6 +98,7 @@ Messung (`ei-parity ... --damage`): Die Zauber der Länge 0 in `rotation` des C#
 | GUID-Tabelle nur mit Effekt-Inhalt | 663 | 6.295 | 12 |
 | Animationsende ohne Start, manuelle Buff-Entfernungen | 663 | 6.292 | 7 |
 | Schadensereignisse ohne Schaden und auf Verbündete, Effekt-Enden | 663 | 6.291 | 1 |
+| Reihenfolge gespawnter Diener | 663 | 6.291 | 0 |
 
 Die fehlenden Effekte (28 der 40 Abweichungen) hatten eine einfache Ursache: `ID_TO_GUID`-Datensätze tragen im Feld `overstack_value` die Art des Inhalts (`ContentLocal`: Effekt, Marker, Skill, ...), und Ids von Skills und Markern überschrieben die der Effekte. C# legt nur Effekt-Datensätze in die Tabelle.
 
@@ -107,7 +108,7 @@ Die letzten Ursachen:
 - Die Schadens-Finder sehen in C# auch Unterbrechungen, Todesstöße und Niederschläge (Schadensereignisse ohne Schaden) und Treffer, die als freundlich markiert sind (Skills 6154 und 9292).
 - Effekt-Tracking-IDs werden im selben Millisekundenschritt wiederverwendet. Ein Endereignis gilt nur für Effekte, die im Log davor stehen, und die Effekte aus State Change 51, die Boden-Effekte und die Effekte an Agenten haben getrennte IDs (zweite Explosion der Minen, 6162 und -37).
 
-Die eine verbleibende Abweichung: Rise (30772) liegt bei einem Reaper 2 ms anders. Fünf Diener erscheinen bei 77558 und 77560 ms, C# nimmt den Zeitpunkt 77560, der Core 77558. Alle fünf haben denselben Meister; die Reihenfolge in C# (`SortByFirstAware`) ist nicht nachgestellt.
+Seit dem 2026-12-16 zeigen die Instant Casts keine Abweichung mehr (6.291 Vergleiche). Zuletzt lag Rise (30772) bei einem Reaper 2 ms anders: Von fünf gleichzeitig erscheinenden Dienern zählt der erste in der Reihenfolge der C#-Agentenliste, also stabil nach erstem Auftreten sortiert und bei Gleichstand in Tabellenreihenfolge.
 - Die Barriere-Finder der Erweiterung kommen im Korpus nicht zum Einsatz (keine Barriere-Datensätze); ihre Logik ist nach dem C#-Code geschrieben und nicht geprüft.
 
 Nicht geprüft werden kann, was der Korpus nicht enthält: Skills, die in keinem Log vorkommen, und die Finder der Erweiterung für Barriere.
