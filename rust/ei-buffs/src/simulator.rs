@@ -153,7 +153,7 @@ pub struct Simulator {
     capacity: usize,
     stacks: Vec<Stack>,
     next_uid: u64,
-    last_src_remove: (Src, bool),
+    last_src_remove: (Src, bool, u32),
     last_src_removes: Vec<(Src, bool)>,
     /// The segments of the simulation.
     pub generation: Vec<SimItem>,
@@ -191,7 +191,7 @@ impl Simulator {
             capacity,
             stacks: Vec::new(),
             next_uid: 0,
-            last_src_remove: (UNKNOWN_SRC, false),
+            last_src_remove: (UNKNOWN_SRC, false, 0),
             last_src_removes: Vec::new(),
             generation: Vec::new(),
             wastes: Vec::new(),
@@ -388,7 +388,8 @@ impl Simulator {
                 first.extensions.push((src, extension));
             }
         } else {
-            let (seed, is_extension) = self.last_src_remove;
+            // the stack is sorted by the healing score of its seed, not of the extending source
+            let (seed, is_extension, seed_healing) = self.last_src_remove;
             let stack = self.new_stack(&NewStack {
                 start: time,
                 duration: old_value + extension,
@@ -396,7 +397,7 @@ impl Simulator {
                 seed,
                 is_extension,
                 stack_id,
-                healing,
+                healing: seed_healing,
             });
             self.add_stack(&stack, true, 0, 0)?;
         }
@@ -415,7 +416,7 @@ impl Simulator {
 
     /// Returns the time left over after the segment.
     fn update_duration(&mut self, time_passed: i64) -> i64 {
-        self.last_src_remove = (UNKNOWN_SRC, false);
+        self.last_src_remove = (UNKNOWN_SRC, false, 0);
         let start = self.stacks[0].start;
         let mut item = SimItem {
             start,
@@ -438,7 +439,8 @@ impl Simulator {
             stack.shift(diff, 0);
         }
         if self.stacks[0].duration == 0 {
-            self.last_src_remove = (self.stacks[0].seed_src, self.stacks[0].is_extension);
+            let seed = &self.stacks[0];
+            self.last_src_remove = (seed.seed_src, seed.is_extension, seed.seed_healing);
             self.stacks.remove(0);
         }
         left_over

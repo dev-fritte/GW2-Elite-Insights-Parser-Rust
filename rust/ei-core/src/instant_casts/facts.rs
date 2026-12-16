@@ -106,6 +106,9 @@ pub(super) struct Facts<'a> {
     pub tablets: std::collections::HashSet<u64>,
     /// The first record of each minion (`AgentItem.FirstAware`).
     pub first_aware: HashMap<u64, i64>,
+    /// Where each minion stands in the agent list of the C# parser: sorted stably by
+    /// `AgentItem.FirstAware` (the first record that names it), so ties keep the table order.
+    pub agent_order: HashMap<u64, (i64, usize)>,
 }
 
 impl<'a> Facts<'a> {
@@ -143,6 +146,7 @@ impl<'a> Facts<'a> {
             stack_losses: HashMap::new(),
             single_losses: HashMap::new(),
             first_aware: HashMap::new(),
+            agent_order: HashMap::new(),
             tablets: std::collections::HashSet::new(),
             hits: HashMap::new(),
             breakbar_hits: HashMap::new(),
@@ -154,7 +158,26 @@ impl<'a> Facts<'a> {
             positions: HashMap::new(),
             casts_by_agent: HashMap::new(),
         };
+        let mut table_index: HashMap<u64, usize> = HashMap::new();
+        for (index, agent) in ctx.agents.iter().enumerate() {
+            table_index.entry(agent.address()).or_insert(index);
+        }
         for e in &kept.events {
+            let named = [
+                (crate::rules::src_is_agent(e.state_change), e.src_agent),
+                (crate::rules::dst_is_agent(e.state_change), e.dst_agent),
+            ];
+            for (is_agent, address) in named {
+                if is_agent && address != 0 && facts.masters.contains_key(&redirect(address)) {
+                    let first = e.time - offset;
+                    let index = table_index.get(&address).copied().unwrap_or(usize::MAX);
+                    facts
+                        .agent_order
+                        .entry(redirect(address))
+                        .and_modify(|o| *o = (*o).min((first, index)))
+                        .or_insert((first, index));
+                }
+            }
             let id = i64::from(e.skill_id);
             let time = e.time - offset;
             let src = if e.src_agent == 0 {

@@ -190,6 +190,7 @@ pub fn analyze_buffs(
     let timing = timing.unwrap_or_else(|| core_timing(&kept, &evtc, &players));
     let ctx = crate::buff_events::LogContext {
         kept: &kept,
+        agents: evtc.agents(),
         gw2_build: kept.gw2_build,
         log_start: 0,
         time_offset: timing.offset,
@@ -364,6 +365,7 @@ pub fn analyze_damage(
     let timing = timing.unwrap_or_else(|| core_timing(&kept, &evtc, &players));
     let ctx = crate::buff_events::LogContext {
         kept: &kept,
+        agents: evtc.agents(),
         gw2_build: kept.gw2_build,
         log_start: 0,
         time_offset: timing.offset,
