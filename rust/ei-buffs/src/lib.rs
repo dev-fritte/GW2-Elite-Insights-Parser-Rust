@@ -8,9 +8,6 @@
 //! the number of stacks, plus waste and overstack records. Agents are plain `u32` ids.
 //! Not ported: the stack-id variants (`BuffSimulatorID*`), the distribution of the items over
 //! sources (`BuffDistribution`), englobing agents.
-//!
-//! Known difference: the C# `HealingLogic` sorts with the unstable `List.Sort`; ties in the
-//! healing score keep their insertion order here.
 
 mod logic;
 mod simulator;

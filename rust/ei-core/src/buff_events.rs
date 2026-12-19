@@ -103,6 +103,8 @@ fn push_state(out: &mut Vec<(i64, u32)>, time: i64, value: u32) {
 pub struct LogContext<'a> {
     /// Filtered records of the log.
     pub kept: &'a Kept,
+    /// Agent table of the log; `Regeneration` stacks are sorted by the healing power in it.
+    pub agents: evtc_ingest::AgentTable<'a>,
     /// GW2 build of the log.
     pub gw2_build: u64,
     /// Time of the first log moment (0 after the time normalisation).
@@ -244,7 +246,10 @@ fn offset_extensions(list: &mut [Pending], conditional_loss: bool) {
                 SimEvent::Extend { src, .. } => src,
                 _ => UNKNOWN_SRC,
             },
-            src_healing: 0,
+            src_healing: match list[i].sim {
+                SimEvent::Extend { src_healing, .. } => src_healing,
+                _ => 0,
+            },
             stack_id: instance,
         };
         list[i].compliant = new_duration >= 0;
@@ -372,6 +377,12 @@ pub fn simulate_agent(
         .map(|e| (e.skill_id, e.src_master_instid))
         .collect();
     let redirect = |a: u64| *kept.agent_redirection.get(&a).unwrap_or(&a);
+    let mut healing: HashMap<u64, u32> = HashMap::new();
+    for agent in ctx.agents.iter() {
+        healing
+            .entry(agent.address())
+            .or_insert_with(|| u32::from(agent.healing()));
+    }
 
     let has_stack_ids = kept
         .events
@@ -444,6 +455,11 @@ pub fn simulate_agent(
         }
         if let Converted::Event(mut p) = convert(e) {
             p.seq = seq;
+            if let SimEvent::Apply { src_healing, .. } | SimEvent::Extend { src_healing, .. } =
+                &mut p.sim
+            {
+                *src_healing = healing.get(&redirect(e.src_agent)).copied().unwrap_or(0);
+            }
             per_buff.entry(id).or_default().push(p);
         }
     }
